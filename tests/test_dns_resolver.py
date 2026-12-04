@@ -83,7 +83,7 @@ def test_dns_default_path_uses_system_resolver(monkeypatch):
         return ["1.2.3.4"]
 
     monkeypatch.setattr(dns, "_resolve", fake_resolve)
-    monkeypatch.setattr(dns, "configured_resolvers", lambda: [])
+    monkeypatch.setattr(dns, "configured_resolvers", lambda ctx: [])
     res = DnsProbe().check(Context({"dns_name": "example.com"}))
     assert used["system"] is True
     assert res.status == Status.OK
@@ -92,7 +92,9 @@ def test_dns_default_path_uses_system_resolver(monkeypatch):
 
 def test_dns_warns_when_one_configured_server_is_dead(monkeypatch):
     monkeypatch.setattr(dns, "_resolve", lambda name, timeout=3.0: ["1.2.3.4"])
-    monkeypatch.setattr(dns, "configured_resolvers", lambda: ["10.0.0.53", "10.0.0.54"])
+    monkeypatch.setattr(
+        dns, "configured_resolvers", lambda ctx: ["10.0.0.53", "10.0.0.54"]
+    )
     answers = {
         "10.0.0.53": _answer("10.0.0.53"),
         "10.0.0.54": _answer("10.0.0.54", error="timeout"),
@@ -106,7 +108,7 @@ def test_dns_warns_when_one_configured_server_is_dead(monkeypatch):
 
 def test_dns_failure_names_each_server(monkeypatch):
     monkeypatch.setattr(dns, "_resolve", lambda name, timeout=3.0: None)
-    monkeypatch.setattr(dns, "configured_resolvers", lambda: ["10.0.0.53"])
+    monkeypatch.setattr(dns, "configured_resolvers", lambda ctx: ["10.0.0.53"])
     monkeypatch.setattr(
         dns, "query", lambda name, server, timeout=2.0: _answer(server, error="timeout")
     )
