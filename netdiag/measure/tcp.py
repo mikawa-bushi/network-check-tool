@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import errno
 import socket
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Tuple
 
+from ..core.util import getaddrinfo_within
 from .stats import summarize
 
 DEFAULT_ATTEMPTS = 2
@@ -99,20 +99,12 @@ def _resolve(host: str, port: int, timeout: float) -> List[_AddrInfo]:
         )
     except socket.gaierror:
         pass  # a name, not an address literal
-    found: List[List[_AddrInfo]] = []
-
-    def lookup() -> None:
-        try:
-            found.append(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
-        except (OSError, UnicodeError):
-            pass
-
-    worker = threading.Thread(target=lookup, daemon=True)
-    worker.start()
-    worker.join(max(timeout, LOOKUP_TIMEOUT))
-    if not found:
+    infos = getaddrinfo_within(
+        max(timeout, LOOKUP_TIMEOUT), host, port, type=socket.SOCK_STREAM
+    )
+    if infos is None:
         raise socket.gaierror(f"cannot resolve {host}")
-    return found[0]
+    return infos
 
 
 def _connect(infos: List[_AddrInfo], timeout: float) -> Tuple[bool, float, str]:

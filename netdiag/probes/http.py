@@ -10,12 +10,12 @@ from __future__ import annotations
 import http.client
 import socket
 import ssl
-import threading
 import time
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import quote, urljoin, urlparse
 
 from ..core import CheckResult, Context, InputError, Probe, register
+from ..core.util import getaddrinfo_within
 from ..i18n import Text, tr
 from ..measure.icmp import _literal_family
 from .tcp import parse_tcp_targets
@@ -26,18 +26,7 @@ _REDIRECTS = (301, 302, 303, 307, 308)
 
 def _addresses(host: str, port: int, timeout: float) -> Optional[List[tuple]]:
     """``getaddrinfo`` results in the OS's preferred order, bounded by *timeout*."""
-    result: List[Optional[List[tuple]]] = [None]
-
-    def _lookup() -> None:
-        try:
-            result[0] = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        except (OSError, UnicodeError):
-            result[0] = None
-
-    worker = threading.Thread(target=_lookup, daemon=True)
-    worker.start()
-    worker.join(timeout)
-    return None if worker.is_alive() else result[0]
+    return getaddrinfo_within(timeout, host, port, type=socket.SOCK_STREAM)
 
 
 def _connect(infos: List[tuple], timeout: float) -> Tuple[socket.socket, str]:

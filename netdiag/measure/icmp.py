@@ -46,6 +46,7 @@ from typing import (
 from ..core.util import (
     _command_env,
     decode_output,
+    getaddrinfo_within,
     have,
     is_macos,
     run,
@@ -1201,19 +1202,8 @@ def _resolve_v4(host: str, timeout: float = 2.0) -> Optional[str]:
     """IPv4 address for *host* (literal or name), bounded by *timeout*."""
     if _literal_family(host) == 4:
         return host
-    result: List[Optional[str]] = [None]
-
-    def _lookup() -> None:
-        try:
-            infos = socket.getaddrinfo(host, None, socket.AF_INET)
-            result[0] = infos[0][4][0] if infos else None
-        except (OSError, UnicodeError):
-            result[0] = None
-
-    worker = threading.Thread(target=_lookup, daemon=True)
-    worker.start()
-    worker.join(timeout)
-    return result[0]
+    infos = getaddrinfo_within(timeout, host, None, socket.AF_INET)
+    return infos[0][4][0] if infos else None
 
 
 def resolve_all(hosts: Iterable[str], timeout: float = 2.0) -> Dict[str, Optional[str]]:

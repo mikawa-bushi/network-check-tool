@@ -13,10 +13,12 @@ import locale
 import os
 import platform
 import shutil
+import socket
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 
 @dataclass
@@ -170,3 +172,27 @@ def os_name() -> str:
 
 def is_root() -> bool:
     return os.geteuid() == 0
+
+
+def getaddrinfo_within(
+    timeout: float, *args: Any, **kwargs: Any
+) -> Optional[List[Any]]:
+    """``socket.getaddrinfo(*args, **kwargs)``, or ``None`` if it fails or overruns.
+
+    Bounds the lookup with a worker thread and ``join(timeout)`` instead of
+    ``socket.setdefaulttimeout``, which mutates a process-global that would race
+    other probes under ``--jobs``. A lookup that overruns the budget is
+    abandoned, and its daemon thread exits on its own.
+    """
+    found: List[List[Any]] = []
+
+    def lookup() -> None:
+        try:
+            found.append(socket.getaddrinfo(*args, **kwargs))
+        except (OSError, UnicodeError):
+            pass
+
+    worker = threading.Thread(target=lookup, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    return found[0] if found else None
