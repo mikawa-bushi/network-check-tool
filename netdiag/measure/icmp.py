@@ -276,8 +276,6 @@ def _run(
             socket_jobs,
             interval=interval,
             timeout=timeout,
-            size=DEFAULT_SIZE,
-            max_pps=MAX_PPS,
             count=count,
             on_sample=on_sample,
             stop=stop,
@@ -285,9 +283,7 @@ def _run(
         runners.append(pinger.run)
     if system_jobs:
         runners.append(
-            lambda: _system_many(
-                system_jobs, count, interval, timeout, DEFAULT_SIZE, on_sample, stop
-            )
+            lambda: _system_many(system_jobs, count, interval, timeout, on_sample, stop)
         )
     for res in run_together(runners, stop):
         out.update(res)
@@ -398,7 +394,7 @@ class _SocketPinger:
 
     Request ``k`` goes to address ``k % n`` at ``t0 + k * step``, so every
     address is pinged once per period, evenly spread and never faster than
-    ``max_pps`` overall. With ``count=None`` it runs until ``stop`` is set,
+    ``MAX_PPS`` overall. With ``count=None`` it runs until ``stop`` is set,
     keeping only a short window of per-request state.
     """
 
@@ -407,8 +403,6 @@ class _SocketPinger:
         jobs: Dict[str, str],
         interval: float,
         timeout: float,
-        size: int,
-        max_pps: float,
         count: Optional[int] = None,
         on_sample: Optional[SampleFn] = None,
         stop: Optional[threading.Event] = None,
@@ -417,8 +411,8 @@ class _SocketPinger:
         self.count = count
         self.interval = max(0.001, interval)
         self.timeout = max(0.05, timeout)
-        self.size = max(len(_MAGIC) + 8, size)
-        self.min_gap = 1.0 / max_pps if max_pps > 0 else 0.0
+        self.size = max(len(_MAGIC) + 8, DEFAULT_SIZE)
+        self.min_gap = 1.0 / MAX_PPS
         self.on_sample = on_sample
         self.stop = stop or threading.Event()
         self.keep_rtts = count is not None  # streaming keeps counts only
@@ -586,7 +580,6 @@ def _system_many(
     count: Optional[int],
     interval: float,
     timeout: float,
-    size: int,
     on_sample: Optional[SampleFn],
     stop: threading.Event,
 ) -> Dict[str, PingStats]:
@@ -594,7 +587,7 @@ def _system_many(
     if count is None:
         fns = [
             functools.partial(
-                _stream_system, t, fam, interval, timeout, size, on_sample, stop
+                _stream_system, t, fam, interval, timeout, on_sample, stop
             )
             for t, fam in jobs
         ]
@@ -608,7 +601,7 @@ def _system_many(
                 count=count,
                 interval=interval,
                 timeout=timeout,
-                size=size,
+                size=DEFAULT_SIZE,
                 family=fam,
             )
 
@@ -628,7 +621,6 @@ def _stream_system(
     family: Optional[int],
     interval: float,
     timeout: float,
-    size: int,
     on_sample: Optional[SampleFn],
     stop: threading.Event,
 ) -> PingStats:
@@ -648,7 +640,7 @@ def _stream_system(
         resolution_ms=0.001,
     )
     n = max(5, int(_RUN_SECONDS / _cadence(interval, family, _ping_os())))
-    commands = _ping_commands(target, n, interval, timeout, size, family)
+    commands = _ping_commands(target, n, interval, timeout, DEFAULT_SIZE, family)
     which, measured = 0, False
     while not stop.is_set():
         cmd = commands[which]
