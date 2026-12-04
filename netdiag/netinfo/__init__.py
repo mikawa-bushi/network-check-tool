@@ -11,7 +11,7 @@ from __future__ import annotations
 import socket
 import threading
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from ..core.util import os_name
 from .model import (
@@ -72,7 +72,7 @@ def collect() -> HostNetwork:
 
 
 _cache_lock = threading.Lock()
-_cache: Dict[str, object] = {}
+_cached: Optional[Tuple[HostNetwork, float]] = None  # (snapshot, monotonic time)
 SNAPSHOT_TTL = 5.0
 
 
@@ -81,18 +81,17 @@ def snapshot() -> HostNetwork:
 
     Several probes asking within a few seconds share one collection.
     """
+    global _cached
     with _cache_lock:
-        hn = _cache.get("hn")
-        ts = _cache.get("ts", 0.0)
-        if hn is None or time.monotonic() - ts > SNAPSHOT_TTL:  # type: ignore[operator]
-            hn = collect()
-            _cache["hn"], _cache["ts"] = hn, time.monotonic()
-        return hn  # type: ignore[return-value]
+        if _cached is None or time.monotonic() - _cached[1] > SNAPSHOT_TTL:
+            _cached = (collect(), time.monotonic())
+        return _cached[0]
 
 
 def clear_cache() -> None:
+    global _cached
     with _cache_lock:
-        _cache.clear()
+        _cached = None
 
 
 def neighbors() -> List[Neighbor]:
