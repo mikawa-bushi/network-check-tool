@@ -11,7 +11,7 @@ from __future__ import annotations
 import socket
 import threading
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from ..core.util import os_name
 from .model import (
@@ -28,7 +28,6 @@ from .model import (
     Route,
     RouteDecision,
     RouteRule,
-    mac_is_local,
     normalize_mac,
 )
 
@@ -53,7 +52,6 @@ __all__ = [
     "link_stats",
     "source_ip_for",
     "normalize_mac",
-    "mac_is_local",
 ]
 
 
@@ -74,27 +72,26 @@ def collect() -> HostNetwork:
 
 
 _cache_lock = threading.Lock()
-_cache: Dict[str, object] = {}
+_cached: Optional[Tuple[HostNetwork, float]] = None  # (snapshot, monotonic time)
 SNAPSHOT_TTL = 5.0
 
 
-def snapshot(max_age: float = SNAPSHOT_TTL) -> HostNetwork:
+def snapshot() -> HostNetwork:
     """A recent snapshot shared by all probes of one run (cached briefly).
 
     Several probes asking within a few seconds share one collection.
     """
+    global _cached
     with _cache_lock:
-        hn = _cache.get("hn")
-        ts = _cache.get("ts", 0.0)
-        if hn is None or time.monotonic() - ts > max_age:  # type: ignore[operator]
-            hn = collect()
-            _cache["hn"], _cache["ts"] = hn, time.monotonic()
-        return hn  # type: ignore[return-value]
+        if _cached is None or time.monotonic() - _cached[1] > SNAPSHOT_TTL:
+            _cached = (collect(), time.monotonic())
+        return _cached[0]
 
 
 def clear_cache() -> None:
+    global _cached
     with _cache_lock:
-        _cache.clear()
+        _cached = None
 
 
 def neighbors() -> List[Neighbor]:
