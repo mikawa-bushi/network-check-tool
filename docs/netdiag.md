@@ -57,7 +57,7 @@ introduction (in Japanese) see the [README](../README.md).
 
 | Probe | Layer | What it finds |
 |---|---|---|
-| `interface` | L2 | No link, no IPv4, only 169.254.x.x (no DHCP on an equipment network), address unusable because of an IP conflict |
+| `interface` | L2 | No link, no IPv4, only 169.254.x.x (no DHCP on an equipment network) |
 | `link` | L1 | Half duplex (auto-negotiation mismatch), 10 Mbps links, NIC error ratio (CRC/collisions) |
 | `link_errors` | L1 | NIC errors that **increased during the test** (cable/connector/noise/port) |
 | `ipconfig` | L3 | Duplicate IP flagged by the OS, the same subnet on two NICs, default gateways on several NICs, masks broader than the private block |
@@ -140,7 +140,7 @@ defines its own 1 and 2, and `peer test` its own 1; their sections say how:
 `--format json` returns `status`, `exit_code`, `host` (results + hypotheses),
 `devices[]` (device, status, diagnosis) and `device_counts`. Every result has a
 stable English `code` (`route.no_route`, `reach.no_arp`, `ports.closed`,
-`ipconfig.duplicate_ip`, `link.half_duplex`, …); match on codes, not on the
+`ipconfig.overlap`, `link.half_duplex`, …); match on codes, not on the
 localised `summary`.
 
 ## Intermittent drops (`netdiag soak`)

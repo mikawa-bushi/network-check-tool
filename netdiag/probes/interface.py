@@ -127,24 +127,6 @@ class InterfaceProbe(Probe):
 
         ifaces = physical or ifaces
         up = [i for i in ifaces if i.up]
-        dup = [i for i in ifaces if any("duplicate" in a.flags for a in i.ipv4)]
-        if dup:
-            names = ", ".join(
-                f"{i.name} {a.ip}"
-                for i in dup
-                for a in i.ipv4
-                if "duplicate" in a.flags
-            )
-            return CheckResult.fail(
-                self.name,
-                tr(
-                    f"IPアドレスが他の機器と重複しているため使用できません: {names}",
-                    f"IP address unusable because it conflicts with another device: {names}",
-                ),
-                metrics={"has_ip": 0.0},
-                detail=detail,
-                code="interface.duplicate_ip",
-            )
         if apipa:
             names = ", ".join(i.name for i in apipa)
             return CheckResult.fail(
@@ -205,23 +187,6 @@ class InterfaceProbe(Probe):
                         "nmcli con mod "
                         + tr("<接続名>", "<connection>")
                         + " ipv4.method manual ipv4.addresses 192.168.3.100/24"
-                    ),
-                ],
-            )
-        if code == "interface.duplicate_ip":
-            return (
-                tr(
-                    "このPCのIPアドレスを別の機器がすでに使っています（IP重複）。",
-                    "Another device on the LAN already uses this PC's IP address (IP conflict).",
-                ),
-                [
-                    tr(
-                        "このPCに別の未使用IPを設定する",
-                        "Give this PC a different, unused IP",
-                    ),
-                    tr(
-                        "IP管理表で重複相手を確認する（netdiag scan で一覧化できます）",
-                        "Find the other device in the IP plan (netdiag scan lists the subnet)",
                     ),
                 ],
             )
