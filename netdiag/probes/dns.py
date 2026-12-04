@@ -11,12 +11,11 @@ of hiding behind a slow fallback.
 
 from __future__ import annotations
 
-import socket
-import threading
 import time
 from typing import List, Optional
 
 from ..core import CheckResult, Context, Probe, Status, register
+from ..core.util import getaddrinfo_within
 from ..i18n import Text, tr
 from ..measure.dns import DnsAnswer, DnsReplyError, query
 from ._common import fmt_ms, oscmd
@@ -32,29 +31,9 @@ def configured_resolvers() -> List[str]:
 
 
 def _resolve(name: str, timeout: float = 3.0) -> Optional[List[str]]:
-    """Resolve ``name`` to a sorted list of unique addresses, or ``None``.
-
-    Bounds the lookup with a worker thread + ``join(timeout)`` instead of
-    ``socket.setdefaulttimeout`` -- the latter mutates a process-global that would
-    race other probes under ``--jobs`` and clobber any timeout the host
-    application had set. A lookup that overruns the budget is reported as a
-    failure; its daemon thread is abandoned and exits on its own.
-    """
-    result: List[Optional[List[str]]] = [None]
-
-    def _lookup() -> None:
-        try:
-            infos = socket.getaddrinfo(name, None)
-            result[0] = sorted({i[4][0] for i in infos})
-        except (socket.gaierror, OSError, UnicodeError):
-            result[0] = None
-
-    worker = threading.Thread(target=_lookup, daemon=True)
-    worker.start()
-    worker.join(timeout)
-    if worker.is_alive():
-        return None  # resolver exceeded the budget
-    return result[0]
+    """Resolve ``name`` to a sorted list of unique addresses, or ``None``."""
+    infos = getaddrinfo_within(timeout, name, None)
+    return None if infos is None else sorted({i[4][0] for i in infos})
 
 
 def _ask(name: str, server: str, timeout: float) -> DnsAnswer:
