@@ -4,6 +4,16 @@ All notable changes to the `netdiag` package are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- The `check` DNS test asks the DNS servers in the run's own network
+  snapshot. A run longer than 5 seconds, such as `check --count 20`, used to
+  read the network settings a second time. If they changed in between, it
+  asked servers that the report did not list.
+- `check --help` gives the right default for `--count`. It is 10, or 5 when
+  the system `ping` command measures. `soak --help` says the `-o` CSV is
+  appended every `--bucket` seconds, not every minute.
+
 ### Removed
 
 - The single-diagnosis renderers `netdiag.report.render_terminal`,
