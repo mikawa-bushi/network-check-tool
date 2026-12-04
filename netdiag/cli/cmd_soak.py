@@ -157,8 +157,8 @@ def _ctrl_c_once() -> Iterator[List[bool]]:
     "--output",
     type=click.Path(dir_okay=False),
     help=H(
-        "レポートの保存先。.csv は測定中も1分ごとに追記されます",
-        "Write the report here; a .csv is appended every minute while measuring.",
+        "レポートの保存先。.csv は測定中も --bucket の間隔ごとに追記されます",
+        "Write the report here; a .csv is appended every --bucket seconds while measuring.",
     ),
 )
 @click.option(

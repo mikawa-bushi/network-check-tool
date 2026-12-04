@@ -140,8 +140,8 @@ Exit codes:
     type=_COUNT,
     default=None,
     help=H(
-        "1台あたりのping回数（既定 10）。断続的な不調は 100〜300 で測ると確実です",
-        "Pings per target (default 10). Use 100-300 to catch intermittent loss.",
+        "1台あたりのping回数（既定 10。OSのpingコマンドで測るときは 5）。断続的な不調は 100〜300 で測ると確実です",
+        "Pings per target (default 10, or 5 when the system ping command is used). Use 100-300 to catch intermittent loss.",
     ),
 )
 @click.option(
