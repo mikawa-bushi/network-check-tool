@@ -16,6 +16,11 @@ All notable changes to the `netdiag` package are documented in this file.
 
 ### Removed
 
+- The `interface.duplicate_ip`, `ipconfig.duplicate_ip` and
+  `ipconfig.tentative` results. They read IPv4 conflict flags that only the
+  Windows version collected, so Linux and macOS never reported them. The
+  `neighbor` check (`neighbor.duplicate_ip`) and duplicate ping replies
+  (`reach.duplicate_reply`) still find IP conflicts.
 - The single-diagnosis renderers `netdiag.report.render_terminal`,
   `render_json` and `render_html`. `render_check_text`, `render_check_json`
   and `render_check_html` replace them. The wrappers

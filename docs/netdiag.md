@@ -140,7 +140,7 @@ defines its own 1 and 2, and `peer test` its own 1; their sections say how:
 `--format json` returns `status`, `exit_code`, `host` (results + hypotheses),
 `devices[]` (device, status, diagnosis) and `device_counts`. Every result has a
 stable English `code` (`route.no_route`, `reach.no_arp`, `ports.closed`,
-`ipconfig.duplicate_ip`, `link.half_duplex`, …); match on codes, not on the
+`ipconfig.overlap`, `link.half_duplex`, …); match on codes, not on the
 localised `summary`.
 
 ## Intermittent drops (`netdiag soak`)

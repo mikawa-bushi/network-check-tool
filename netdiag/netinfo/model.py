@@ -150,12 +150,8 @@ class Interface:
 
     @property
     def usable_ipv4(self) -> List[Address]:
-        """IPv4 addresses that can talk to a LAN (not loopback/169.254/duplicate)."""
-        return [
-            a
-            for a in self.ipv4
-            if not a.is_loopback and not a.is_link_local and "duplicate" not in a.flags
-        ]
+        """IPv4 addresses that can talk to a LAN (not loopback/169.254)."""
+        return [a for a in self.ipv4 if not a.is_loopback and not a.is_link_local]
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -353,8 +349,6 @@ class HostNetwork:
                     dec.special = "self"
                     dec.interface, dec.address = iface, addr
                     return dec
-                if "duplicate" in addr.flags:  # the OS has disabled it
-                    continue
                 net = addr.network
                 if ip in net:
                     dec.candidates.append((iface, addr))

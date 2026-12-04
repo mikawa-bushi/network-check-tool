@@ -2,9 +2,8 @@
 
 Engineering laptops are the classic source of "it worked yesterday" problems:
 the office Wi-Fi and the machine's Ethernet both on 192.168.1.0/24, a default
-gateway typed into the equipment NIC, a mask of 255.0.0.0, or an address that
-the OS already flagged as a duplicate. Each of these breaks traffic to some
-devices while everything *looks* configured.
+gateway typed into the equipment NIC, or a mask of 255.0.0.0. Each of these
+breaks traffic to some devices while everything *looks* configured.
 """
 
 from __future__ import annotations
@@ -47,8 +46,8 @@ class IpConfigProbe(Probe):
     layer = "L3"
     depends_on = ["interface"]
     what = Text(
-        "IP重複・サブネットの重なり・複数のデフォルトゲートウェイ・誤ったサブネットマスクを確認します。",
-        "Looks for duplicate IPs, overlapping subnets, multiple default gateways and broken masks.",
+        "サブネットの重なり・複数のデフォルトゲートウェイ・誤ったサブネットマスクを確認します。",
+        "Looks for overlapping subnets, multiple default gateways and broken masks.",
     )
     why = Text(
         "設定ミスがあると一部の機器にだけ届かない状態になり、ケーブルや機器の故障と区別がつきにくくなります。",
@@ -58,28 +57,11 @@ class IpConfigProbe(Probe):
 
     def check(self, ctx: Context) -> CheckResult:
         hn = ctx.network()
-        fails: List[str] = []
         warns: List[str] = []
         codes: List[str] = []
 
         for i in hn.interfaces:
             for a in i.ipv4:
-                if "duplicate" in a.flags:
-                    fails.append(
-                        tr(
-                            f"{i.name} の {a.ip} は他の機器と重複しています（OSがIP競合を検出）",
-                            f"{a.ip} on {i.name} conflicts with another device (OS detected an IP conflict)",
-                        )
-                    )
-                    codes.append("ipconfig.duplicate_ip")
-                elif "tentative" in a.flags:
-                    warns.append(
-                        tr(
-                            f"{i.name} の {a.ip} は確認中（重複検査中）",
-                            f"{a.ip} on {i.name} is still tentative",
-                        )
-                    )
-                    codes.append("ipconfig.tentative")
                 if a.is_loopback or a.is_link_local:
                     continue
                 ip = ipaddress.ip_address(a.ip)
@@ -132,10 +114,6 @@ class IpConfigProbe(Probe):
                 for i in lan
             ],
         }
-        if fails:
-            return CheckResult.fail(
-                self.name, "; ".join(fails + warns), detail=detail, code=codes[0]
-            )
         if warns:
             return CheckResult.warn(
                 self.name, "; ".join(warns), detail=detail, code=codes[0]
@@ -149,23 +127,6 @@ class IpConfigProbe(Probe):
 
     def advice(self, result, results=None):
         code = result.code if result is not None else ""
-        if code == "ipconfig.duplicate_ip":
-            return (
-                tr(
-                    "このPCのIPアドレスが他の機器と重複しています。",
-                    "This PC's IP address is used by another device.",
-                ),
-                [
-                    tr(
-                        "このPCに未使用のIPを設定し直す",
-                        "Re-assign this PC an unused IP",
-                    ),
-                    tr(
-                        "重複相手は 'netdiag scan' や ARP 表 (arp -a) で探せます",
-                        "Find the other device with 'netdiag scan' or the ARP table (arp -a)",
-                    ),
-                ],
-            )
         if code == "ipconfig.overlap":
             return (
                 tr(

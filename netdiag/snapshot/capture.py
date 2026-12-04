@@ -69,7 +69,7 @@ def _address_lines(hn: HostNetwork) -> List[str]:
                 # the configuration.
                 out.append(f"{i.name} {a.network}")
                 continue
-            flags = [f for f in a.flags if f in ("dhcp", "duplicate")]
+            flags = [f for f in a.flags if f == "dhcp"]
             out.append(" ".join([i.name, a.cidr, *flags]))
     return out
 
