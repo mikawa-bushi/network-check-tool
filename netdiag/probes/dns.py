@@ -24,10 +24,8 @@ SLOW_MS = 1000.0
 _ANSWERED = ("NOERROR", "NXDOMAIN")  # SERVFAIL, REFUSED ... mean a broken server
 
 
-def configured_resolvers() -> List[str]:
-    from .. import netinfo
-
-    return list(netinfo.snapshot().resolvers)
+def configured_resolvers(ctx: Context) -> List[str]:
+    return list(ctx.network().resolvers)
 
 
 def _resolve(name: str, timeout: float = 3.0) -> Optional[List[str]]:
@@ -78,7 +76,7 @@ class DnsProbe(Probe):
     def path_dependencies(self, ctx: Context) -> List[str]:
         """Resolvers all on this PC's LAN are asked without leaving it."""
         resolver = ctx.get("_resolver")
-        servers = [resolver] if resolver else configured_resolvers()
+        servers = [resolver] if resolver else configured_resolvers(ctx)
         hn = ctx.network()
         if servers and all(hn.decide_route(s).arp for s in servers):
             return []
@@ -115,7 +113,7 @@ class DnsProbe(Probe):
                 name, a.addresses, a.elapsed_ms or 0.0, detail, via=resolver
             )
 
-        resolvers = configured_resolvers()
+        resolvers = configured_resolvers(ctx)
         start = time.perf_counter()
         addrs = _resolve(name, timeout=timeout)
         elapsed = (time.perf_counter() - start) * 1000.0

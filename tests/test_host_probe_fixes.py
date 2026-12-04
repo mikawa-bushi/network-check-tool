@@ -655,7 +655,7 @@ def _answer(server, rcode="NOERROR", addresses=("192.0.2.80",), error=None):
 @pytest.fixture
 def resolvers(monkeypatch):
     def install(answers, cached=("192.0.2.80",)):
-        monkeypatch.setattr(dns, "configured_resolvers", lambda: list(answers))
+        monkeypatch.setattr(dns, "configured_resolvers", lambda ctx: list(answers))
         monkeypatch.setattr(
             dns, "_resolve", lambda name, timeout=3.0: list(cached) if cached else None
         )
