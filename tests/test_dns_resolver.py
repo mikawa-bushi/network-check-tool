@@ -115,6 +115,30 @@ def test_dns_failure_names_each_server(monkeypatch):
     assert "10.0.0.53" in res.summary
 
 
+def test_dns_asks_the_resolvers_of_this_runs_snapshot(monkeypatch):
+    # A host sweep longer than the 5 s netinfo cache must not re-collect the
+    # network for the dns check: every check of one run sees one snapshot.
+    from netdiag import netinfo
+    from netdiag.netinfo.model import HostNetwork
+
+    run_snapshot = HostNetwork(resolvers=["192.0.2.53"])
+    monkeypatch.setattr(
+        netinfo, "snapshot", lambda: HostNetwork(resolvers=["192.0.2.99"])
+    )
+    monkeypatch.setattr(dns, "_resolve", lambda name, timeout=3.0: ["1.2.3.4"])
+    asked = []
+
+    def fake_query(name, server, timeout=2.0):
+        asked.append(server)
+        return _answer(server)
+
+    monkeypatch.setattr(dns, "query", fake_query)
+    ctx = Context({"dns_name": "example.com", "_netinfo": run_snapshot})
+    res = DnsProbe().check(ctx)
+    assert asked == ["192.0.2.53"]
+    assert res.detail["resolvers"] == ["192.0.2.53"]
+
+
 # --------------------------------------------------------------- wire format
 
 
