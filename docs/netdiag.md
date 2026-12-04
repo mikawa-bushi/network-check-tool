@@ -57,7 +57,7 @@ introduction (in Japanese) see the [README](../README.md).
 
 | Probe | Layer | What it finds |
 |---|---|---|
-| `interface` | L2 | No link, no IPv4, only 169.254.x.x (no DHCP on an equipment network), address unusable because of an IP conflict |
+| `interface` | L2 | No link, no IPv4, only 169.254.x.x (no DHCP on an equipment network) |
 | `link` | L1 | Half duplex (auto-negotiation mismatch), 10 Mbps links, NIC error ratio (CRC/collisions) |
 | `link_errors` | L1 | NIC errors that **increased during the test** (cable/connector/noise/port) |
 | `ipconfig` | L3 | Duplicate IP flagged by the OS, the same subnet on two NICs, default gateways on several NICs, masks broader than the private block |
