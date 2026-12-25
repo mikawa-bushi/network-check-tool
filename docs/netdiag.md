@@ -79,7 +79,7 @@ reachability or DNS is expected, and a missing default gateway is normal.
 
 | Probe | What it decides |
 |---|---|
-| `route` | Is the device in one of this PC's subnets (which NIC), behind a gateway, or unreachable by design (**subnet mismatch** — with the address range to configure)? Also: link-down NIC for that subnet, the PC's own address, network/broadcast addresses, overlapping NICs, unresolvable names |
+| `route` | Is the device in one of this PC's subnets (which NIC), behind a gateway, or unreachable by design (**subnet mismatch** — with the address range to configure)? Also: link-down NIC for that subnet, a wired NIC with neither a link nor an address, the PC's own address, network/broadcast addresses, overlapping NICs, unresolvable names |
 | `reach` | Ping statistics (loss with a 95 % upper bound, median/p95/max, jitter) plus **fresh ARP evidence**: no ARP answer = powered off / miswired / wrong IP; ARP answer without ping = alive but ICMP disabled. Duplicate replies or a MAC different from the device list = IP conflict or replaced device. Per-device `rtt_warn_ms` / `loss_warn_pct` |
 | `ports` | Each listed TCP port: open, closed (alive, nothing listening) or no answer; flaky ports. With no sign of life at all (no ping, no ARP, no TCP answer) the verdict is "no response", not "port blocked". Open ports settle a device that merely ignores ping |
 
@@ -111,6 +111,12 @@ first part that no answer clears.
 | Everything on one NIC, and its gateway | This PC's cable and IP settings, or the switch they all share |
 | Devices behind a NIC that has no link | The cable of that NIC and the switch port |
 | Devices in another subnet than this PC | This PC's IP settings and gateway. If the gateway does lead to something that answers, the path past it |
+
+Many PCs drop the address of a NIC that loses its link. The devices behind it
+then seem to be in another subnet. So for these devices the line also names every
+wired NIC that has neither a link nor an address, and puts its cable first. On
+macOS it does so only if no wired NIC has a link, because a Mac lists its
+Thunderbolt ports as wired NICs too.
 
 Packet loss is compared in the same way, but only a device or gateway that
 answered every ping clears the way. A device that could not be measured counts

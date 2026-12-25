@@ -101,6 +101,7 @@ class Sighting(NamedTuple):
     address: Optional[str] = None
     nic: Optional[str] = None  # this PC's, None if that is not certain
     router: Optional[str] = None
+    unplugged: Sequence[str] = ()  # NICs that may lead there, but have no link
 
 
 @dataclass(frozen=True)
@@ -127,7 +128,9 @@ class Scope:
     @property
     def summary(self) -> str:
         """One line: what is wrong, what to check first, and who has it."""
-        what, check = self._what(), _CHECK[self.problem, self.place]
+        what, check = self._what(), str(_CHECK[self.problem, self.place])
+        if self.having[0].unplugged:
+            check = tr(f"そのケーブル、次に{check}", f"the cable there, then {check}")
         named = len(self.having) == 1 and self.problem is not Seen.LINK_DOWN
         notes = [] if named else [self.who()]
         if self.place is not Place.THIS_PC:
@@ -159,15 +162,16 @@ class Scope:
         if self.problem is Seen.LINK_DOWN:
             return tr(f"このPCの {nic} がリンクダウン", f"this PC's {nic} has no link")
         if self.problem is Seen.OTHER_SUBNET:
+            ja, en = f"{n}台", f"{n} devices are"
             if n == 1:
-                return tr(
-                    f"{name} がこのPCと別のサブネット",
-                    f"{name} is in another subnet than this PC",
-                )
-            return tr(
-                f"{n}台がこのPCと別のサブネット",
-                f"{n} devices are in another subnet than this PC",
-            )
+                ja, en = f"{name} ", f"{name} is"
+            ja += "がこのPCと別のサブネット"
+            en += " in another subnet than this PC"
+            if first.unplugged:
+                nics = ", ".join(first.unplugged)
+                ja += f"で、{nics} はリンクダウン"
+                en += f", and there is no link on {nics}"
+            return tr(ja, en)
         silent = self.problem is Seen.SILENT
         ja, en = "", ""
         if self.place is Place.ROUTER:

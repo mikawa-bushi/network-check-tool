@@ -20,6 +20,7 @@ from netdiag.measure import PingStats
 from netdiag.measure.tcp import PortCheck
 from netdiag.netinfo.model import (
     KIND_ETHERNET,
+    KIND_WIFI,
     Address,
     HostNetwork,
     Interface,
@@ -41,7 +42,7 @@ def _eth(name="eth0", ip="192.0.2.100", prefix=24, up=True, arp=True):
         kind=KIND_ETHERNET,
         up=up,
         arp=arp,
-        addresses=[Address(ip, prefix)],
+        addresses=[Address(ip, prefix)] if ip else [],
         stats=LinkStats(rx_packets=10, tx_packets=10, rx_errors=0),
     )
 
@@ -350,6 +351,7 @@ def test_a_silent_device_is_not_in_another_subnet_when_its_neighbour_answers(
 ):
     """An office PC checks a line behind its router, and one device is off."""
     _with_default_gateway(line)
+    line["hn"].interfaces.append(_eth("eth1", ip=None, up=False))
     up = Device(name="PLC-0", host="198.51.100.40")
     if answers == "ping":
         line["replies"][up.host] = _ping(up.host, 10)
@@ -368,9 +370,27 @@ def test_a_silent_device_is_not_in_another_subnet_when_its_neighbour_answers(
     assert [s.summary for s in rep.where_to_look] == [
         "PLC-1 does not answer: check its power, cable and switch port (1 other "
         "answers)",
-        "PLC-2 is in another subnet than this PC: check the path past the gateway, "
-        "or this PC's IP settings (1 other answers)",
+        "PLC-2 is in another subnet than this PC, and there is no link on eth1: "
+        "check the cable there, then the path past the gateway, or this PC's IP "
+        "settings (1 other answers)",
     ]
+
+
+def test_a_nic_that_lost_its_address_with_its_link_is_named(line):
+    """The cable to the line is out, and this PC is still on the office Wi-Fi."""
+    wifi = _eth("wlan0", "198.51.100.100")
+    wifi.kind = KIND_WIFI
+    line["hn"].interfaces = [_eth(ip=None, up=False), wifi]
+    line["hn"].routes = [Route("0.0.0.0/0", gateway="198.51.100.1", interface="wlan0")]
+    rep = _check([Device(name="PLC", host="192.0.2.39")])
+    assert [s.summary for s in rep.where_to_look] == [
+        "PLC is in another subnet than this PC, and there is no link on eth0: check "
+        "the cable there, then this PC's IP settings and gateway"
+    ]
+    cause = rep.devices[0].diagnosis.primary
+    assert cause.code == "route.default_only"
+    assert "no link on eth0, or an IP settings mismatch" in cause.summary
+    assert "check the cable first" in cause.runbook[0]
 
 
 @pytest.mark.parametrize(

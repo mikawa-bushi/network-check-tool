@@ -37,6 +37,10 @@ All notable changes to the `netdiag` package are documented in this file.
 - `check` no longer blames the subnet when one device behind the default gateway
   does not answer and another device of its network does. It now says that the
   device does not answer.
+- `check` blamed only the IP settings when the cable to the line was out and this
+  PC was still on Wi-Fi. Many PCs drop the address of a NIC that loses its link,
+  so the devices behind it seem to be in another subnet. `check` now names a
+  wired NIC that has neither a link nor an address, and puts its cable first.
 - Ctrl-C ends `check` at once also while it waits for the ARP entry of a device
   that does not answer, or for a port. That took up to 8 s, or 6 s for a port.
 - A slow device that loses no more pings than its limit allows gets the code

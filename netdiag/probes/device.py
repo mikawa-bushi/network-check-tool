@@ -273,6 +273,11 @@ class RouteProbe(Probe):
         local = ", ".join(
             a.cidr for i in hn.lan_interfaces() for a in i.usable_ipv4
         ) or tr("なし", "none")
+        elsewhere = {
+            **detail,
+            "local_networks": local,
+            "unplugged": [i.name for i in hn.unplugged()],
+        }
         if dec.gateway:
             # The route to the internet, not one to this device. A routed
             # device answers through it and a device in another subnet on this
@@ -284,7 +289,7 @@ class RouteProbe(Probe):
                     f"別サブネット — ゲートウェイ {dec.gateway} 経由",
                     f"routed via gateway {dec.gateway}",
                 ),
-                detail={**detail, "local_networks": local} if default_only else detail,
+                detail=elsewhere if default_only else detail,
                 code="route.via_default" if default_only else "route.via_gateway",
             )
         return CheckResult.fail(
@@ -293,7 +298,7 @@ class RouteProbe(Probe):
                 f"このPCのネットワーク（{local}）に含まれず、ゲートウェイもありません — サブネット不一致",
                 f"not in this PC's subnets ({local}) and no gateway — subnet mismatch",
             ),
-            detail={**detail, "local_networks": local},
+            detail=elsewhere,
             code="route.no_route",
         )
 
@@ -307,12 +312,29 @@ class RouteProbe(Probe):
                 example = f"{'.'.join(str(net24.network_address).split('.')[:3])}.x/24"
             except ValueError:
                 example = tr("機器と同じネットワーク", "the device's subnet")
+            why = tr("IP設定の不一致", "IP settings mismatch")
+            cable = []
+            if d["unplugged"]:
+                nics = ", ".join(d["unplugged"])
+                why = tr(
+                    f"{nics} のリンクダウンか、IP設定の不一致",
+                    f"no link on {nics}, or an IP settings mismatch",
+                )
+                cable = [
+                    tr(
+                        f"{nics} がリンクしていません。機器がその先にあるなら、まずケーブルを確認する"
+                        "（リンクが切れるとIPアドレスも外れるPCが多い）",
+                        f"There is no link on {nics}. If the device is behind it, check the "
+                        "cable first (many PCs drop the address of a NIC that loses its link)",
+                    )
+                ]
             return (
                 tr(
-                    f"このPCは {ip} と同じネットワークにいません（IP設定の不一致）。",
-                    f"This PC is not in the same subnet as {ip} (IP settings mismatch).",
+                    f"このPCは {ip} と同じネットワークにいません（{why}）。",
+                    f"This PC is not in the same subnet as {ip} ({why}).",
                 ),
-                [
+                cable
+                + [
                     tr(
                         f"PCのIPを {example} の未使用番号に設定する（サブネットマスクは機器と同じに。多くは 255.255.255.0）",
                         f"Give the PC an unused address in {example} (same mask as the device, usually 255.255.255.0)",

@@ -117,8 +117,14 @@ class DeviceReport:
             seen = Seen.LOSS
         elif reach.status not in (Status.SKIP, Status.UNKNOWN):
             seen = _answer(reach)
-        nic = way.get("interface") if path != "route.ambiguous" else None
-        return Sighting(self.device, seen, way.get("address"), nic, way.get("gateway"))
+        return Sighting(
+            self.device,
+            seen,
+            address=way.get("address"),
+            nic=way.get("interface") if path != "route.ambiguous" else None,
+            router=way.get("gateway"),
+            unplugged=way["unplugged"] if seen is Seen.OTHER_SUBNET else (),
+        )
 
     def to_dict(self) -> Dict[str, Any]:
         from .report import diagnosis_to_dict

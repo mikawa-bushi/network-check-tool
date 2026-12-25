@@ -14,9 +14,13 @@ from netdiag.measure import PingStats
 from netdiag.netinfo import linux, macos
 from netdiag.netinfo.model import (
     KIND_ETHERNET,
+    KIND_VIRTUAL,
+    KIND_WIFI,
     NEIGH_FAILED,
     NEIGH_REACHABLE,
+    Address,
     HostNetwork,
+    Interface,
     Neighbor,
 )
 from netdiag.probes import gateway as gateway_probe
@@ -266,6 +270,42 @@ def test_macos_utun_is_not_an_arp_link():
     assert hn.decide_route("192.0.2.39").arp
     tunnel = hn.decide_route("203.0.113.10")
     assert tunnel.on_link and not tunnel.arp
+
+
+def test_a_wired_nic_with_neither_link_nor_address_counts_as_unplugged():
+    def nic(name, up=False, ip=None, kind=KIND_ETHERNET):
+        addresses = [Address(ip, 24)] if ip else []
+        return Interface(name=name, kind=kind, up=up, addresses=addresses)
+
+    hn = HostNetwork(
+        interfaces=[
+            nic("eth0", up=True, ip="192.0.2.20"),
+            nic("eth1"),
+            nic("eth2", ip="198.51.100.20"),  # its network is known
+            nic("eth3", up=True),  # its cable is in
+            nic("eth4", ip="169.254.7.7"),
+            nic("wlan0", kind=KIND_WIFI),
+            nic("docker0", kind=KIND_VIRTUAL),
+        ]
+    )
+    assert [i.name for i in hn.unplugged()] == ["eth1", "eth4"]
+
+
+@pytest.mark.parametrize(
+    "cable, unplugged", [("active", []), ("inactive", ["en1", "en7"])]
+)
+def test_the_ports_a_mac_never_uses_do_not_count_as_unplugged(cable, unplugged):
+    """en1 is a Thunderbolt port, and en7 is a USB LAN adapter."""
+    flags = "flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500"
+    ifconfig = (
+        f"en0: {flags}\n\tinet 192.0.2.23 netmask 0xffffff00\n\tstatus: active\n"
+        f"en1: {flags}\n\tmedia: autoselect <full-duplex>\n\tstatus: inactive\n"
+        f"en7: {flags}\n\tmedia: autoselect\n\tstatus: {cable}\n"
+    )
+    hn = HostNetwork(
+        interfaces=macos.parse_ifconfig(ifconfig, wifi_devices=["en0"]), source="macos"
+    )
+    assert [i.name for i in hn.unplugged()] == unplugged
 
 
 def _two_nic_addr():

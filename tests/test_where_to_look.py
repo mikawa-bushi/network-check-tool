@@ -16,7 +16,7 @@ OK, PRESENT, LOSS, SILENT = Seen.OK, Seen.PRESENT, Seen.LOSS, Seen.SILENT
 ELSEWHERE, UNPLUGGED = Seen.OTHER_SUBNET, Seen.LINK_DOWN
 
 
-def _line(*seen, group="", first=1, nic="eth0", router=None):
+def _line(*seen, group="", first=1, nic="eth0", router=None, unplugged=()):
     """Devices PLC-1, PLC-2, ... of one group, with what came back from each."""
     return [
         Sighting(
@@ -25,6 +25,7 @@ def _line(*seen, group="", first=1, nic="eth0", router=None):
             f"192.0.2.{i}",
             nic,
             router,
+            unplugged,
         )
         for i, what in enumerate(seen, first)
     ]
@@ -155,6 +156,26 @@ def _look(sightings, gateway=None):
             "the gateway, or this PC's IP settings (all 2 of L2; 1 other answers)",
             "2台がこのPCと別のサブネット。ゲートウェイから先の経路か、このPCのIP設定"
             "を確認（L2 の全2台。ほか1台は応答）",
+        ),
+        (  # the address of a NIC goes with its link
+            _line(ELSEWHERE, ELSEWHERE, group="L2", unplugged=["eth1"]),
+            _gateway(),
+            "2 devices are in another subnet than this PC, and there is no link on "
+            "eth1: check the cable there, then this PC's IP settings and gateway "
+            "(all 2 of L2)",
+            "2台がこのPCと別のサブネットで、eth1 はリンクダウン。そのケーブル、"
+            "次にこのPCのIP設定とゲートウェイを確認（L2 の全2台）",
+        ),
+        (
+            _line(ELSEWHERE, router="192.0.2.254", unplugged=["eth1", "eth2"])
+            + _line(OK, first=2, router="192.0.2.254"),
+            _gateway(),
+            "PLC-1 is in another subnet than this PC, and there is no link on eth1, "
+            "eth2: check the cable there, then the path past the gateway, or this "
+            "PC's IP settings (1 other answers)",
+            "PLC-1 がこのPCと別のサブネットで、eth1, eth2 はリンクダウン。"
+            "そのケーブル、次にゲートウェイから先の経路か、このPCのIP設定を確認"
+            "（ほか1台は応答）",
         ),
         (
             _line(LOSS, OK, OK),
@@ -290,7 +311,7 @@ def _device(
         "reach.unmeasured": Status.UNKNOWN,
         "reach.not_evaluated": Status.SKIP,
     }.get(reach, Status.FAIL)
-    path = {"address": ip, "interface": "eth0", "gateway": None}
+    path = {"address": ip, "interface": "eth0", "gateway": None, "unplugged": []}
     results = [
         CheckResult("route", Status.OK, "on-link", detail=path, code=route),
         CheckResult(

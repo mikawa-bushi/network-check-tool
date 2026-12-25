@@ -325,6 +325,17 @@ class HostNetwork:
             if i.kind != KIND_LOOPBACK and i.up and i.usable_ipv4
         ]
 
+    def unplugged(self) -> List[Interface]:
+        """Wired adapters that have neither a link nor an address.
+
+        Many systems take the address away with the link. Nothing tells any
+        more which network such an adapter was for.
+        """
+        wired = [i for i in self.interfaces if i.kind == KIND_ETHERNET]
+        if self.source == "macos" and any(i.up for i in wired):
+            return []  # a Mac counts its Thunderbolt ports as wired adapters
+        return [i for i in wired if not i.up and not i.usable_ipv4]
+
     def local_ips(self) -> List[str]:
         return [a.ip for i in self.interfaces for a in i.ipv4]
 
