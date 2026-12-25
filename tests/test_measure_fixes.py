@@ -186,8 +186,10 @@ def test_no_connection_follows_once_a_port_check_is_told_to_stop(listener):
 
 def test_a_refused_connection_shows_that_the_host_is_there():
     with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))  # and does not listen
-        res = tcp_check("127.0.0.1", s.getsockname()[1], attempts=2, timeout=0.5)
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    # Closed first: macOS does not answer for a port that is held but not open.
+    res = tcp_check("127.0.0.1", port, attempts=2, timeout=0.5)
     assert (res.state, res.attempts, res.reasons) == ("closed", 1, {"refused": 1})
     assert res.answered
 
