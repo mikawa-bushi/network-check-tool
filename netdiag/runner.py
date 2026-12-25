@@ -123,7 +123,7 @@ class DeviceReport:
             address=way.get("address"),
             nic=way.get("interface") if path != "route.ambiguous" else None,
             router=way.get("gateway"),
-            unplugged=way["unplugged"] if seen is Seen.OTHER_SUBNET else (),
+            unplugged=way.get("unplugged", ()),
         )
 
     def to_dict(self) -> Dict[str, Any]:

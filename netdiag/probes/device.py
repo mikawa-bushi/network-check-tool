@@ -231,18 +231,19 @@ class RouteProbe(Probe):
                 code="route.loopback",
             )
 
+        if dec.interface is not None and not dec.interface.up:
+            nic = dec.interface.name
+            return CheckResult.fail(
+                self.name,
+                tr(
+                    f"経路のNIC『{nic}』がリンクダウン（ケーブル/スイッチを確認）",
+                    f"the NIC '{nic}' towards the device has no link (check cable/switch)",
+                ),
+                detail=detail,
+                code="route.link_down",
+            )
         if dec.on_link and dec.interface is not None:
             iface, addr = dec.interface, dec.address
-            if not iface.up:
-                return CheckResult.fail(
-                    self.name,
-                    tr(
-                        f"経路のNIC『{iface.name}』がリンクダウン（ケーブル/スイッチを確認）",
-                        f"the NIC '{iface.name}' for this subnet has no link (check cable/switch)",
-                    ),
-                    detail=detail,
-                    code="route.link_down",
-                )
             # The OS picks among NICs only for an equally specific subnet on an
             # up link; a longer prefix or a link-down NIC leaves no choice.
             others = [

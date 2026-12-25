@@ -89,16 +89,16 @@ def _look(sightings, gateway=None):
             _line(SILENT, SILENT, group="L1") + _line(OK, first=3, nic="wlan0"),
             _gateway(nic="wlan0"),
             "none of the 2 devices on eth0 answers: check this PC's cable and IP "
-            "settings, or the switch they all share (all 2 of L1)",
+            "settings, or the switch or router they all share (all 2 of L1)",
             "eth0 側の2台がどれも応答なし。このPCのケーブルとIP設定、"
-            "共通のスイッチを確認（L1 の全2台）",
+            "共通のスイッチやルーターを確認（L1 の全2台）",
         ),
         (  # one subnet on two NICs: which one they are behind is not certain
             _line(SILENT, SILENT, nic=None),
             _gateway(),
             "none of the 2 devices answers: check this PC's cable and IP "
-            "settings, or the switch they all share (PLC-1, PLC-2)",
-            "2台がどれも応答なし。このPCのケーブルとIP設定、共通のスイッチを確認"
+            "settings, or the switch or router they all share (PLC-1, PLC-2)",
+            "2台がどれも応答なし。このPCのケーブルとIP設定、共通のスイッチやルーターを確認"
             "（PLC-1, PLC-2）",
         ),
         (
@@ -148,6 +148,15 @@ def _look(sightings, gateway=None):
             "and gateway",
             "PLC-1 がこのPCと別のサブネット。このPCのIP設定とゲートウェイを確認",
         ),
+        (  # is this PC set wrongly, or is the whole line behind the gateway off?
+            _line(ELSEWHERE, ELSEWHERE, group="L2", router="192.0.2.254")
+            + _line(OK, first=3),
+            _gateway(),
+            "2 devices are in another subnet than this PC: check this PC's IP "
+            "settings, the gateway and the path past it (all 2 of L2)",
+            "2台がこのPCと別のサブネット。このPCのIP設定、ゲートウェイとその先の経路"
+            "を確認（L2 の全2台）",
+        ),
         (  # the gateway does lead to one other network
             _line(ELSEWHERE, ELSEWHERE, group="L2", router="192.0.2.254")
             + _line(OK, first=3, router="192.0.2.254"),
@@ -161,9 +170,9 @@ def _look(sightings, gateway=None):
             _line(ELSEWHERE, ELSEWHERE, group="L2", unplugged=["eth1"]),
             _gateway(),
             "2 devices are in another subnet than this PC, and there is no link on "
-            "eth1: check the cable there, then this PC's IP settings and gateway "
-            "(all 2 of L2)",
-            "2台がこのPCと別のサブネットで、eth1 はリンクダウン。そのケーブル、"
+            "eth1: check the cable there first, then this PC's IP settings and "
+            "gateway (all 2 of L2)",
+            "2台がこのPCと別のサブネットで、eth1 はリンクダウン。まずそのケーブル、"
             "次にこのPCのIP設定とゲートウェイを確認（L2 の全2台）",
         ),
         (
@@ -171,10 +180,10 @@ def _look(sightings, gateway=None):
             + _line(OK, first=2, router="192.0.2.254"),
             _gateway(),
             "PLC-1 is in another subnet than this PC, and there is no link on eth1, "
-            "eth2: check the cable there, then the path past the gateway, or this "
-            "PC's IP settings (1 other answers)",
+            "eth2: check the cable there first, then the path past the gateway, or "
+            "this PC's IP settings (1 other answers)",
             "PLC-1 がこのPCと別のサブネットで、eth1, eth2 はリンクダウン。"
-            "そのケーブル、次にゲートウェイから先の経路か、このPCのIP設定を確認"
+            "まずそのケーブル、次にゲートウェイから先の経路か、このPCのIP設定を確認"
             "（ほか1台は応答）",
         ),
         (
@@ -204,9 +213,9 @@ def _look(sightings, gateway=None):
             _line(LOSS, LOSS),
             _gateway(PRESENT),
             "every device on eth0 that answers ping loses packets: check this "
-            "PC's cable and port, or the switch they all share (PLC-1, PLC-2)",
+            "PC's cable and port, or the switch or router they all share (PLC-1, PLC-2)",
             "eth0 側の応答する機器すべてにロス。このPCのケーブルとポート、"
-            "共通のスイッチを確認（PLC-1, PLC-2）",
+            "共通のスイッチやルーターを確認（PLC-1, PLC-2）",
         ),
         (
             _line(LOSS, LOSS, router="192.0.2.9") + _line(OK, OK, first=3),
@@ -311,7 +320,7 @@ def _device(
         "reach.unmeasured": Status.UNKNOWN,
         "reach.not_evaluated": Status.SKIP,
     }.get(reach, Status.FAIL)
-    path = {"address": ip, "interface": "eth0", "gateway": None, "unplugged": []}
+    path = {"address": ip, "interface": "eth0", "gateway": None}
     results = [
         CheckResult("route", Status.OK, "on-link", detail=path, code=route),
         CheckResult(

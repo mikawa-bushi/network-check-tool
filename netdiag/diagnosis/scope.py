@@ -58,8 +58,8 @@ _CHECK = {
         "そのケーブルとスイッチのポート", "its cable and the switch port"
     ),
     (Seen.SILENT, Place.THIS_PC): Text(
-        "このPCのケーブルとIP設定、共通のスイッチ",
-        "this PC's cable and IP settings, or the switch they all share",
+        "このPCのケーブルとIP設定、共通のスイッチやルーター",
+        "this PC's cable and IP settings, or the switch or router they all share",
     ),
     (Seen.SILENT, Place.ROUTER): Text(
         "このルーターとその先", "that router and what is behind it"
@@ -78,8 +78,8 @@ _CHECK = {
         "the path past the gateway, or this PC's IP settings",
     ),
     (Seen.LOSS, Place.THIS_PC): Text(
-        "このPCのケーブルとポート、共通のスイッチ",
-        "this PC's cable and port, or the switch they all share",
+        "このPCのケーブルとポート、共通のスイッチやルーター",
+        "this PC's cable and port, or the switch or router they all share",
     ),
     (Seen.LOSS, Place.ROUTER): Text(
         "このルーターとその先", "that router and what is behind it"
@@ -91,6 +91,14 @@ _CHECK = {
         "この機器のケーブル・ポート", "its cable and switch port"
     ),
 }
+
+
+#: For devices in another subnet when a default gateway is set and nothing past
+#: it answers: either this PC is set wrongly, or all that is behind it is off.
+_NOTHING_PAST_GATEWAY = Text(
+    "このPCのIP設定、ゲートウェイとその先の経路",
+    "this PC's IP settings, the gateway and the path past it",
+)
 
 
 class Sighting(NamedTuple):
@@ -128,9 +136,7 @@ class Scope:
     @property
     def summary(self) -> str:
         """One line: what is wrong, what to check first, and who has it."""
-        what, check = self._what(), str(_CHECK[self.problem, self.place])
-        if self.having[0].unplugged:
-            check = tr(f"そのケーブル、次に{check}", f"the cable there, then {check}")
+        what, check = self._what(), self._check()
         named = len(self.having) == 1 and self.problem is not Seen.LINK_DOWN
         notes = [] if named else [self.who()]
         if self.place is not Place.THIS_PC:
@@ -155,6 +161,18 @@ class Scope:
         }
 
     # -- wording --------------------------------------------------------------
+
+    def _check(self) -> str:
+        first, check = self.having[0], _CHECK[self.problem, self.place]
+        if self.problem is Seen.OTHER_SUBNET:
+            if self.place is Place.THIS_PC and first.router:
+                check = _NOTHING_PAST_GATEWAY
+            if first.unplugged:
+                return tr(
+                    f"まずそのケーブル、次に{check}",
+                    f"the cable there first, then {check}",
+                )
+        return str(check)
 
     def _what(self) -> str:
         n, first = len(self.having), self.having[0]

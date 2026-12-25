@@ -371,8 +371,18 @@ def test_a_silent_device_is_not_in_another_subnet_when_its_neighbour_answers(
         "PLC-1 does not answer: check its power, cable and switch port (1 other "
         "answers)",
         "PLC-2 is in another subnet than this PC, and there is no link on eth1: "
-        "check the cable there, then the path past the gateway, or this PC's IP "
-        "settings (1 other answers)",
+        "check the cable there first, then the path past the gateway, or this PC's "
+        "IP settings (1 other answers)",
+    ]
+
+
+def test_a_routed_device_needs_a_link_on_the_nic_to_the_router(line):
+    _with_default_gateway(line)
+    line["hn"].interfaces = [_eth(up=False), _eth("eth1", "198.51.100.100")]
+    rep = _check([Device(name="PLC", host="203.0.113.39")])
+    assert _codes(rep) == {"route": "route.link_down", "reach": "reach.not_evaluated"}
+    assert [s.summary for s in rep.where_to_look] == [
+        "this PC's eth0 has no link: check its cable and the switch port (PLC)"
     ]
 
 
@@ -385,7 +395,8 @@ def test_a_nic_that_lost_its_address_with_its_link_is_named(line):
     rep = _check([Device(name="PLC", host="192.0.2.39")])
     assert [s.summary for s in rep.where_to_look] == [
         "PLC is in another subnet than this PC, and there is no link on eth0: check "
-        "the cable there, then this PC's IP settings and gateway"
+        "the cable there first, then this PC's IP settings, the gateway and the path "
+        "past it"
     ]
     cause = rep.devices[0].diagnosis.primary
     assert cause.code == "route.default_only"

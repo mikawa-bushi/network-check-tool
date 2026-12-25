@@ -108,9 +108,9 @@ first part that no answer clears.
 | One device | That device: its power, cable and switch port |
 | Several devices | The switch, cabling or power they share |
 | Everything behind one router | That router and what is behind it |
-| Everything on one NIC, and its gateway | This PC's cable and IP settings, or the switch they all share |
+| Everything on one NIC, and its gateway | This PC's cable and IP settings, or the switch or router they all share |
 | Devices behind a NIC that has no link | The cable of that NIC and the switch port |
-| Devices in another subnet than this PC | This PC's IP settings and gateway. If the gateway does lead to something that answers, the path past it |
+| Devices in another subnet than this PC | This PC's IP settings, the gateway and the path past it. If the gateway does lead to something that answers, that path comes first |
 
 Many PCs drop the address of a NIC that loses its link. The devices behind it
 then seem to be in another subnet. So for these devices the line also names every
