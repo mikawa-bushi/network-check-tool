@@ -386,6 +386,20 @@ def test_a_routed_device_needs_a_link_on_the_nic_to_the_router(line):
     ]
 
 
+def test_devices_behind_a_nic_without_a_link_are_not_pinged(line):
+    """No answer can come, and waiting for one would delay the report by 2 s."""
+    _with_default_gateway(line)
+    line["hn"].interfaces = [_eth(up=False), _eth("eth1", "198.51.100.100")]
+    hosts = ["192.0.2.39", "203.0.113.39", "198.51.100.39"]
+    rep = _check([Device(name=h, host=h) for h in hosts])
+    assert [_codes(rep, i)["route"] for i in range(3)] == [
+        "route.link_down",
+        "route.link_down",
+        "route.on_link",
+    ]
+    assert line["pinged"] == ["198.51.100.39"]
+
+
 def test_a_nic_that_lost_its_address_with_its_link_is_named(line):
     """The cable to the line is out, and this PC is still on the office Wi-Fi."""
     wifi = _eth("wlan0", "198.51.100.100")

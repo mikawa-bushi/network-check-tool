@@ -231,8 +231,8 @@ class RouteProbe(Probe):
                 code="route.loopback",
             )
 
-        if dec.interface is not None and not dec.interface.up:
-            nic = dec.interface.name
+        if dec.no_link:
+            nic = detail["interface"]
             return CheckResult.fail(
                 self.name,
                 tr(

@@ -62,6 +62,8 @@ All notable changes to the `netdiag` package are documented in this file.
 - `check` tests this PC and the devices at the same time. On a test PC, a check
   of 20 devices that answer took 2.2 s instead of 4.0 s. A device that does
   not answer no longer holds up the diagnosis of the others.
+- `check` does not ping the devices behind a NIC that has no link, and says so at
+  once. It used to wait about 2 s for answers that could not come.
 - `check` reads the table of MAC vendors once. It read the table for every device
   that it diagnosed at the same time. On a test PC that has such a table, this
   saves 0.6 s and 300 MB of memory in a check of 24 devices.

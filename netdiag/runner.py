@@ -589,7 +589,7 @@ def _check_devices(
 def _pingable(dec: nm.RouteDecision) -> bool:
     """The route probe will not fail for this decision, so reach runs."""
     if dec.special is None:
-        return dec.on_link or bool(dec.gateway)
+        return not dec.no_link and (dec.on_link or bool(dec.gateway))
     return dec.special in ("ipv6", "loopback", "self")
 
 

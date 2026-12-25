@@ -255,6 +255,11 @@ class RouteDecision:
             and self.interface.arp
         )
 
+    @property
+    def no_link(self) -> bool:
+        """The NIC towards the target has no link, so nothing gets through."""
+        return self.interface is not None and not self.interface.up
+
 
 @dataclass
 class HostNetwork:
