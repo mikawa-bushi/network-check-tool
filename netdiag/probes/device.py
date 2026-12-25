@@ -24,16 +24,22 @@ from __future__ import annotations
 
 import ipaddress
 import time
-from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional
 
 from ..core import CheckResult, Context, Probe, register
 from ..i18n import Text, tr
 from ..inventory import SERVICE_NAMES
-from ..measure import PingStats, ping, tcp_check_many
+from ..measure import PingStats, PortCheck, ping, tcp_check_many
 from ..measure.icmp import _literal_family, _resolve_v4
 from ..netinfo import model as nm
-from ._common import classify_latency, fmt_ms, ping_settings, ping_summary
+from ._common import (
+    classify_latency,
+    fmt_ms,
+    ping_settings,
+    ping_summary,
+    stop_asked,
+)
 
 
 @dataclass(frozen=True)
@@ -41,7 +47,8 @@ class DeviceEvidence:
     """What the device runner measured for one device before its probes ran.
 
     ``address`` is None when the host did not resolve. ``ping`` is None when
-    the device was not pinged because its route already fails.
+    the device was not pinged because its route already fails. ``ports`` is
+    empty unless they were checked before the probes ran.
     """
 
     address: Optional[str]
@@ -49,6 +56,7 @@ class DeviceEvidence:
     ping_window: float = 0.0
     neighbor_before: Optional[nm.Neighbor] = None
     neighbor_after: Optional[nm.Neighbor] = None
+    ports: Mapping[int, PortCheck] = field(default_factory=dict)
 
 
 def evidence(ctx: Context) -> Optional[DeviceEvidence]:
@@ -93,6 +101,19 @@ def l2_evidence(
     if after.state == nm.NEIGH_REACHABLE and before.state != nm.NEIGH_REACHABLE:
         return "present"
     return "unknown"
+
+
+def check_ports(
+    ctx_get, ip: str, ports: Iterable[int], stop: Callable[[], bool]
+) -> Dict[int, PortCheck]:
+    """Connect to a device's *ports*, as the settings (``ctx.get``) say."""
+    found = tcp_check_many(
+        [(ip, p) for p in ports],
+        attempts=int(ctx_get("tcp_attempts", 2)),
+        timeout=float(ctx_get("tcp_timeout", 2.0)),
+        stop=stop,
+    )
+    return {port: r for (_ip, port), r in found.items()}
 
 
 def _default_route_only(hn: nm.HostNetwork, ip: str) -> bool:
@@ -408,6 +429,9 @@ class ReachProbe(Probe):
                 code="reach.unmeasured",
             )
         l2 = l2_evidence(before, after, window) if arp else "n/a"
+        answers = "ARP"
+        if ev is not None and any(r.answered for r in ev.ports.values()):
+            l2, answers = "present", "TCP"
         mac = after.mac if after is not None and after.mac else None
 
         from .. import oui
@@ -463,8 +487,8 @@ class ReachProbe(Probe):
                 return CheckResult.warn(
                     self.name,
                     tr(
-                        f"pingに応答しませんが、ARPには応答（機器は存在）—{mac_txt} ICMP無効/フィルタの可能性",
-                        f"no ping reply, but it answers ARP (device is present) —{mac_txt} ICMP disabled/filtered?",
+                        f"pingに応答しませんが、{answers}には応答（機器は存在）—{mac_txt} ICMP無効/フィルタの可能性",
+                        f"no ping reply, but it answers {answers} (device is present) —{mac_txt} ICMP disabled/filtered?",
                     ),
                     metrics=metrics,
                     detail=detail,
@@ -683,13 +707,12 @@ class PortsProbe(Probe):
         ip = (route.detail.get("address") if route is not None else None) or t.get(
             "host"
         )
-        res = tcp_check_many(
-            [(ip, p) for p in ports],
-            attempts=int(ctx.get("tcp_attempts", 2)),
-            timeout=float(ctx.get("tcp_timeout", 2.0)),
-        )
+        ev = evidence(ctx)
+        res = ev.ports if ev is not None else {}
+        if not res:
+            res = check_ports(ctx.get, ip, ports, stop_asked(ctx.get))
         rows = [
-            {"port": p, "service": SERVICE_NAMES.get(p), **res[(ip, p)].to_dict()}
+            {"port": p, "service": SERVICE_NAMES.get(p), **res[p].to_dict()}
             for p in ports
         ]
         detail = {"address": ip, "ports": rows}

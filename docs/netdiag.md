@@ -127,7 +127,9 @@ as it is found. With the default settings, a device that has not answered a ping
 is named within about two seconds. That line is not a verdict yet: some devices
 never answer ping. The report at the end replaces these lines. On Linux, a
 silent device can take 8 s more, until the system has finished asking for it by
-ARP. The other devices do not wait for it.
+ARP. Its listed ports are tried meanwhile. One that accepts or refuses a
+connection shows that the device is there and ends the wait. The other devices
+do not wait for it.
 
 Exit codes. 3, 4, 5 and 130 mean the same for every command. `ping` follows
 the table (2: some replies lost). `snapshot diff` uses 2 for "changed", `soak`

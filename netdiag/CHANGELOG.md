@@ -27,7 +27,7 @@ All notable changes to the `netdiag` package are documented in this file.
 - `soak` on a PC that slept no longer takes drops that are several seconds
   apart for one. The time asleep counted as time between two pings.
 - Ctrl-C ends `check` at once also while it waits for the ARP entry of a device
-  that does not answer. That took up to 8 s.
+  that does not answer, or for a port. That took up to 8 s, or 6 s for a port.
 - A line break in a device name (Alt+Enter in Excel) becomes a space. It broke
   the tables in the reports.
 - The `check` DNS test asks the DNS servers in the run's own network
@@ -46,6 +46,9 @@ All notable changes to the `netdiag` package are documented in this file.
 - `check` reads the table of MAC vendors once. It read the table for every device
   that it diagnosed at the same time. On a test PC that has such a table, this
   saves 0.6 s and 300 MB of memory in a check of 24 devices.
+- `check` on Linux tries the listed ports of a device that does not answer ping
+  while the system still asks for it by ARP. A device that ignores ping but
+  answers on a port no longer waits for ARP, which took about 3 s.
 - `soak` on Linux looks at this PC's own link every second and reports a drop
   at once. It used to wait for the end of the `--bucket` cell.
 - `soak` puts the time in front of its lines about this PC's link and NIC

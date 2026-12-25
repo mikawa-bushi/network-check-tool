@@ -8,12 +8,13 @@ import time
 
 import pytest
 
+from netdiag.core import Context, get_probe
 from netdiag.core.util import CommandResult
 from netdiag.measure import icmp as icmpmod
 from netdiag.measure import tcp as tcpmod
 from netdiag.measure.dns import DnsReplyError, query
 from netdiag.measure.stats import summarize
-from netdiag.measure.tcp import tcp_check, tcp_connect_once
+from netdiag.measure.tcp import tcp_check, tcp_check_many, tcp_connect_once
 
 
 def test_p95_of_zero_rtts_is_zero_not_the_first_sample():
@@ -130,6 +131,65 @@ def test_tcp_port_above_65535_is_rejected_not_wrapped(listener):
     assert list(res.reasons) == [f"port {listener + 65536} out of range (1-65535)"]
     ok, _ms, reason = tcp_connect_once("127.0.0.1", listener + 65536)
     assert not ok and "out of range" in reason
+
+
+@pytest.fixture
+def mute_port():
+    """A port on localhost that neither accepts nor refuses a connection."""
+    with socket.socket() as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        queued = []
+        try:
+            for _ in range(200):
+                queued.append(socket.socket())
+                queued[-1].settimeout(0.3)
+                queued[-1].connect(srv.getsockname())
+        except TimeoutError:  # its queue is full
+            yield srv.getsockname()[1]
+        else:
+            pytest.skip("this system queues every connection")
+        finally:
+            for s in queued:
+                s.close()
+
+
+def test_a_port_that_does_not_answer_is_given_up_after_the_timeout(mute_port):
+    began = time.monotonic()
+    res = tcp_check("127.0.0.1", mute_port, attempts=3, timeout=0.3, pause=0)
+    assert (res.state, res.reasons) == ("filtered", {"timeout": 2})
+    assert not res.answered
+    assert 0.6 <= time.monotonic() - began < 1.5
+
+
+def test_a_port_check_ends_at_once_when_it_is_told_to_stop(mute_port):
+    stop = threading.Event()
+    threading.Timer(0.2, stop.set).start()
+    began = time.monotonic()
+    tcp_check_many([("127.0.0.1", mute_port)], timeout=20, stop=stop.is_set)
+    assert time.monotonic() - began < 2.0
+
+
+def test_ctrl_c_ends_the_tcp_check_of_this_pc_too(mute_port):
+    stop = threading.Event()
+    threading.Timer(0.2, stop.set).start()
+    config = {"tcp_targets": [f"127.0.0.1:{mute_port}"], "tcp_timeout": 20}
+    began = time.monotonic()
+    get_probe("tcp")().run(Context({**config, "_stop": stop}))
+    assert time.monotonic() - began < 2.0
+
+
+def test_no_connection_follows_once_a_port_check_is_told_to_stop(listener):
+    res = tcp_check("127.0.0.1", listener, attempts=5, stop=lambda: True)
+    assert res.attempts == 1
+
+
+def test_a_refused_connection_shows_that_the_host_is_there():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))  # and does not listen
+        res = tcp_check("127.0.0.1", s.getsockname()[1], attempts=2, timeout=0.5)
+    assert (res.state, res.attempts, res.reasons) == ("closed", 1, {"refused": 1})
+    assert res.answered
 
 
 # ------------------------------------------------------------- pace after a stall

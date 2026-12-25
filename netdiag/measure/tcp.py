@@ -11,11 +11,13 @@ controllers, which often allow only a handful of concurrent TCP sessions.
 from __future__ import annotations
 
 import errno
+import os
+import select
 import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from ..core.util import getaddrinfo_within
 from .stats import summarize
@@ -27,6 +29,12 @@ LOOKUP_TIMEOUT = 2.0  # seconds a host name lookup may take (LLMNR fallback is s
 _AddrInfo = Tuple[Any, ...]  # one socket.getaddrinfo() entry
 
 _UNREACHABLE = {errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EHOSTDOWN}
+
+StopFn = Callable[[], bool]  # True once the answer is not wanted any more
+
+
+def _never() -> bool:
+    return False
 
 
 @dataclass
@@ -41,6 +49,11 @@ class PortCheck:
     @property
     def is_open(self) -> bool:
         return self.state == "open"
+
+    @property
+    def answered(self) -> bool:
+        """The host accepted or refused the connection, so it is there."""
+        return self.state in ("open", "closed")
 
     @property
     def flaky(self) -> bool:
@@ -96,14 +109,33 @@ def _resolve(host: str, port: int, timeout: float) -> List[_AddrInfo]:
     return infos
 
 
-def _connect(infos: List[_AddrInfo], timeout: float) -> Tuple[bool, float, str]:
+def _wait_connected(
+    s: socket.socket, sockaddr: Any, timeout: float, stop: StopFn
+) -> None:
+    """``s.connect(sockaddr)`` that also gives up once ``stop()`` is true."""
+    s.setblocking(False)
+    err = s.connect_ex(sockaddr)
+    if err == errno.EINPROGRESS:
+        done = select.poll()
+        done.register(s, select.POLLOUT)
+        deadline = time.monotonic() + timeout
+        while not done.poll(100):  # milliseconds
+            if time.monotonic() >= deadline or stop():
+                raise TimeoutError
+        err = s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+    if err:
+        raise OSError(err, os.strerror(err))
+
+
+def _connect(
+    infos: List[_AddrInfo], timeout: float, stop: StopFn = _never
+) -> Tuple[bool, float, str]:
     elapsed, reason = 0.0, "no address"
     for family, kind, proto, _name, sockaddr in infos:
         start = time.perf_counter()
         try:
             with socket.socket(family, kind, proto) as s:
-                s.settimeout(timeout)
-                s.connect(sockaddr)
+                _wait_connected(s, sockaddr, timeout, stop)
             return True, (time.perf_counter() - start) * 1000.0, "connected"
         except OSError as e:
             elapsed, reason = (time.perf_counter() - start) * 1000.0, _classify(e)
@@ -130,6 +162,7 @@ def tcp_check(
     attempts: int = DEFAULT_ATTEMPTS,
     timeout: float = DEFAULT_TIMEOUT,
     pause: float = 0.1,
+    stop: StopFn = _never,
 ) -> PortCheck:
     res = PortCheck(host=host, port=port)
     try:
@@ -141,7 +174,7 @@ def tcp_check(
         return res
     failures = 0
     for i in range(max(1, attempts)):
-        ok, ms, reason = _connect(infos, timeout)
+        ok, ms, reason = _connect(infos, timeout, stop)
         res.attempts += 1
         if ok:
             res.times_ms.append(ms)
@@ -154,6 +187,8 @@ def tcp_check(
             if reason != "timeout" or failures >= 2:
                 if not res.times_ms:
                     break
+        if stop():
+            break
         if i + 1 < attempts and pause > 0:
             time.sleep(pause)
     res.state = _verdict(res)
@@ -177,14 +212,18 @@ def tcp_check_many(
     attempts: int = DEFAULT_ATTEMPTS,
     timeout: float = DEFAULT_TIMEOUT,
     max_workers: int = 8,
+    stop: StopFn = _never,
 ) -> Dict[Tuple[str, int], PortCheck]:
-    """Check several (host, port) pairs concurrently (bounded)."""
+    """Check several (host, port) pairs concurrently (bounded).
+
+    It ends early once ``stop()`` is true; what it returns then is incomplete.
+    """
     pairs = list(dict.fromkeys(items))
     if not pairs:
         return {}
     with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(pairs)))) as pool:
         results = pool.map(
-            lambda hp: tcp_check(hp[0], hp[1], attempts=attempts, timeout=timeout),
+            lambda hp: tcp_check(*hp, attempts=attempts, timeout=timeout, stop=stop),
             pairs,
         )
         return dict(zip(pairs, results))

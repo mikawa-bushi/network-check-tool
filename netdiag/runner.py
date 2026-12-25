@@ -27,7 +27,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any, Callable, Collection, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set
 
 from . import netinfo
 from . import probes as _probes  # noqa: F401  -- registers built-in probes
@@ -35,15 +35,16 @@ from .core import CheckResult, Context, Probe, Status, get_probe, register
 from .diagnosis import Diagnosis, Engine
 from .i18n import Text, get_language, tr
 from .inventory import Device
-from .measure import ping_many
+from .measure import PortCheck, ping_many
 from .measure.icmp import addresses_for, run_together
 from .netinfo import model as nm
 from .probes._common import default_ping_count, ping_settings
-from .probes.device import DeviceEvidence
+from .probes.device import DeviceEvidence, check_ports
 from .probes.tcp import format_target, parse_tcp_targets
 
 DEVICE_PROBES = ["route", "reach", "ports"]
 DEVICE_WORKERS = 16
+SILENT_WORKERS = 64  # port checks of silent devices: they mostly wait
 
 
 @dataclass(frozen=True)
@@ -449,6 +450,8 @@ def _check_devices(
         window = time.monotonic() - t0
     neigh_after = {n.ip: n for n in netinfo.neighbors()} if targets else {}
 
+    tried: Dict[str, Dict[int, PortCheck]] = {}  # ports checked ahead of the probes
+
     def one(i: int) -> None:
         if stop.is_set():
             raise _Interrupted
@@ -466,6 +469,7 @@ def _check_devices(
                 if ip
                 else None
             ),
+            ports=tried.get(ip, {}) if ip else {},
         )
         engine = Engine(config=dcfg, verbose=True)
         # No ports listed -> no port check (and no misleading "ports skipped").
@@ -477,6 +481,9 @@ def _check_devices(
 
     def diagnose(which: Iterable[int]) -> None:
         run_together([partial(one, i) for i in which], stop, DEVICE_WORKERS)
+
+    def listed_as(ips: Set[str]) -> List[int]:
+        return [i for i, ip in enumerate(addr) if ip in ips]
 
     def silent(ip: Optional[str]) -> bool:
         return ip in stats and not stats[ip].any_reply
@@ -492,13 +499,37 @@ def _check_devices(
         and hn.decide_route(ip).arp
     }
 
-    def wait_for_arp() -> None:
-        neigh_after.update(_settled_neighbors(asked, stop))
-        diagnose(i for i, ip in enumerate(addr) if ip in asked)
+    settled: Dict[str, nm.Neighbor] = {}
+    present: Set[str] = set()
+
+    def try_ports(ip: str) -> None:
+        """A listed port that answers shows the device is there, before ARP does."""
+        rows = listed_as({ip})
+        ports = {p for i in rows for p in devices[i].ports}
+
+        def pointless() -> bool:
+            return stop.is_set() or (ip in settled and settled[ip].absent)
+
+        if not ports or pointless():
+            return
+        tried[ip] = check_ports(cfg.get, ip, sorted(ports), pointless)
+        if any(r.answered for r in tried[ip].values()):
+            # A replaced device answers from another MAC than the one pinged.
+            neigh_after[ip] = netinfo.neighbor(ip) or neigh_after[ip]
+            present.add(ip)
+            for i in rows:
+                one(i)
+
+    def settle() -> None:
+        follow = partial(_follow_arp, asked, settled, present, stop)
+        ports = [partial(try_ports, ip) for ip in asked]
+        run_together([follow, *ports], stop, 1 + SILENT_WORKERS)
+        neigh_after.update(settled)
+        diagnose(listed_as(asked - present))
 
     others = [i for i, ip in enumerate(addr) if ip not in asked]
     others.sort(key=lambda i: silent(addr[i]))
-    run_together([partial(diagnose, others), wait_for_arp], stop)
+    run_together([partial(diagnose, others), settle], stop)
     return [r for r in progress.reports if r is not None]
 
 
@@ -519,19 +550,22 @@ def _being_verified(n: Optional[nm.Neighbor]) -> bool:
     return n is not None and n.state in (nm.NEIGH_DELAY, nm.NEIGH_PROBE)
 
 
-def _settled_neighbors(
-    ips: Collection[str], stop: threading.Event
-) -> Dict[str, nm.Neighbor]:
-    """The ARP entries of *ips*, each as the OS left it once it had verified it."""
-    settled: Dict[str, nm.Neighbor] = {}
-    deadline = time.monotonic() + ARP_SETTLE_S
-    while (
-        len(settled) < len(ips) and time.monotonic() < deadline and not stop.wait(0.5)
-    ):
+def _follow_arp(
+    ips: Set[str],
+    settled: Dict[str, nm.Neighbor],
+    present: Set[str],
+    stop: threading.Event,
+) -> None:
+    """Put the ARP entry of each of *ips* into *settled*, as the OS left it once
+    it had verified it. One that turned out to be *present* needs none."""
+    for tick in range(1, round(ARP_SETTLE_S / 0.1) + 1):
+        if not ips - present - settled.keys() or stop.wait(0.1):
+            return
+        if tick % 5:
+            continue  # reading the table costs a process
         for n in netinfo.neighbors():
             if n.ip in ips and n.ip not in settled and not _being_verified(n):
                 settled[n.ip] = n
-    return settled
 
 
 def reconcile_device(engine: Engine, diag: Diagnosis) -> Diagnosis:
