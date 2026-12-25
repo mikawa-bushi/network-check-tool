@@ -8,6 +8,7 @@ from ..i18n import Text
 from ._app import (
     DEFAULT_CONFIG,
     Progress,
+    check_view,
     cli,
     format_from_path,
     log_file_apart_from,
@@ -60,7 +61,7 @@ def scenario(path, fmt, output, show_all, reasoning, no_color):
 
     progress = Progress()
     try:
-        rep = run_scenario(sc, cfg, progress=progress, on_probe=progress.checking)
+        rep = run_scenario(sc, cfg, watch=check_view(progress, no_color))
     finally:
         progress.done()
     write_check_report(

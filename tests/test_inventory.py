@@ -68,6 +68,11 @@ def test_csv_shift_jis_with_japanese_headers(tmp_path):
     assert devs[2].ports == []
 
 
+def test_a_line_break_in_a_name_does_not_split_a_table_row():
+    (dev,) = parse_csv_text('名前,IP,ライン\n"1号機 \r\nPLC　A",192.0.2.39,"1\n階"\n')
+    assert (dev.name, dev.group) == ("1号機 PLC　A", "1 階")
+
+
 def test_headers_match_whatever_the_case_spacing_or_brackets():
     csv_devs = parse_csv_text(
         "名前,IP Address,RTT Warn (ms),ロス上限（%）,MAC_Address\n"

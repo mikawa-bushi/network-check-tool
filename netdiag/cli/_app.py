@@ -7,8 +7,9 @@ import logging
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence
+from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 from .. import __version__
@@ -295,7 +296,7 @@ def format_from_path(output: Optional[str], fmt: Optional[str]) -> str:
 def ansi_ok(stream) -> bool:
     """True when *stream* is a terminal that renders ANSI escape codes."""
     try:
-        return stream.isatty()
+        return stream.isatty() and os.environ.get("TERM") != "dumb"
     except (AttributeError, ValueError):
         return False
 
@@ -346,6 +347,7 @@ _SUBSTITUTES = {
     "≤": ("≦", "<="),
     "≥": ("≧", ">="),
     "⇄": ("<->",),
+    "→": ("->",),
     "✔": ("○", "OK"),
     "✘": ("×", "NG"),
     "⚠": ("!",),
@@ -431,26 +433,115 @@ def _next_steps() -> str:
     return "\n".join(lines)
 
 
-class Progress:
-    """One overwriting status line on stderr (only on a terminal that renders ANSI)."""
+def _log_is_on_stderr() -> bool:
+    handlers = logging.getLogger("netdiag").handlers
+    return any(type(h) is logging.StreamHandler for h in handlers)
 
-    def __init__(self) -> None:
-        self.enabled = ansi_ok(sys.stderr)
-        self._shown = False
+
+def _in_foreground() -> bool:
+    """False once the shell runs netdiag in the background: its prompt is there."""
+    try:
+        return os.tcgetpgrp(sys.stderr.fileno()) == os.getpgrp()
+    except (OSError, ValueError):  # not the terminal netdiag was started from
+        return True
+
+
+def _fit(line: str, cols: int) -> str:
+    """*line* as one row of at most *cols* cells, not counting its colour codes.
+
+    A character some terminals draw one cell wide and others two ("…", "→")
+    counts as two, so the line never wraps. A line break is a space.
+    """
+    room, out = cols, []
+    for i, part in enumerate(re.split(f"({_ANSI.pattern})", line)):
+        if i % 2:  # a colour code
+            out.append(part)
+            continue
+        for ch in part:
+            if unicodedata.category(ch) == "Cc":
+                ch = " "
+            room -= 2 if unicodedata.east_asian_width(ch) in "WFA" else 1
+            if room < 0:
+                return "".join(out) + "\033[0m"
+            out.append(ch)
+    return "".join(out)
+
+
+class Progress:
+    """Status lines at the bottom of the terminal, redrawn in place (on stderr).
+
+    Off when stderr is not a terminal that renders ANSI, when ``-v`` writes its
+    log there, and while netdiag runs in the background (``&``).
+    """
+
+    def __init__(self, wanted: bool = True) -> None:
+        self._possible = wanted and ansi_ok(sys.stderr) and not _log_is_on_stderr()
+        self._shown: List[str] = []
+
+    @property
+    def enabled(self) -> bool:
+        return self._possible and _in_foreground()
 
     def __call__(self, message: str) -> None:
-        if self.enabled:
-            echo(f"\r\033[K… {message}", nl=False, err=True)
-            self._shown = True
+        self.show([f"… {message}"])
 
-    def checking(self, name: str) -> None:
-        """The engine's ``on_probe`` hook: name the check that starts next."""
-        self(tr(f"確認中: {name}", f"checking {name}"))
+    @property
+    def rows(self) -> int:
+        """The most lines :meth:`show` can put on the screen."""
+        return self._size()[1]
+
+    def show(self, lines: Sequence[str]) -> None:
+        """Replace the status lines with *lines*, cut to fit the screen."""
+        if not self.enabled:
+            self._shown = []  # the shell has moved the cursor since
+            return
+        cols, rows = self._size()
+        fitted = [_fit(line, cols) for line in lines[:rows]]
+        if fitted != self._shown:
+            body = "\n".join(f"{line}\033[K" for line in fitted)
+            echo(f"{self._home()}{body}\033[J", nl=False, err=True)
+            self._shown = fitted
+
+    def log(self, line: str) -> None:
+        """Print a line that stays, above the status lines."""
+        shown = self._shown
+        self.done()
+        echo(line, err=True)
+        self.show(shown)
 
     def done(self) -> None:
-        if self.enabled and self._shown:
-            echo("\r\033[K", nl=False, err=True)
-            self._shown = False
+        """Take the status lines away."""
+        if self._shown and self.enabled:
+            echo(f"{self._home()}\033[J", nl=False, err=True)
+        self._shown = []
+
+    def _home(self) -> str:
+        """To the start of the first status line; the cursor is on the last."""
+        up = len(self._shown) - 1
+        return f"\r\033[{up}A" if up > 0 else "\r"
+
+    @staticmethod
+    def _size() -> Tuple[int, int]:
+        """Cells per line and lines that never scroll the screen.
+
+        Two cells stay free for the ``^C`` that the terminal prints.
+        """
+        try:
+            cols, rows = os.get_terminal_size(sys.stderr.fileno())
+        except (OSError, ValueError):
+            cols, rows = 0, 0
+        return (cols or 80) - 2, max(1, (rows or 24) - 1)
+
+
+def check_view(progress: Progress, no_color: bool) -> Optional[Callable]:
+    """The ``watch`` of a check: problems on screen as soon as they are found."""
+    if not progress.enabled:
+        return None
+    from ..report.common import Style
+    from ..report.live import check_lines
+
+    st = Style(color=color_wanted(no_color, err=True))
+    return lambda known: progress.show(check_lines(known, st, progress.rows))
 
 
 def _check_then_next_steps(ctx: Context) -> None:

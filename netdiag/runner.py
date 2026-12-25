@@ -1,36 +1,42 @@
 """One complete check: this PC's network plus every listed device.
 
 ``run_check`` is what ``netdiag check`` executes. It is organised for speed
-*and* measurement quality on a line with dozens of devices:
+*and* measurement quality on a line with dozens of devices. After a snapshot
+of the NIC error counters, two things run side by side:
 
-1. Snapshot the NIC error counters, then run the host sweep (this PC).
-2. Resolve every device and decide its route once (a local computation).
-3. Ping all routable devices in **one** paced sweep (see
-   :mod:`netdiag.measure.icmp`), reading the ARP table before and after so the
-   evidence about each device is fresh.
-4. Diagnose each device with the ``route → reach → ports`` probes (in
-   parallel; port checks only run for devices that are actually present).
-5. Re-read the NIC counters: errors that *increased during the test* are
-   strong evidence of a physical-layer problem on this PC's link, and are
-   folded into the host diagnosis.
+* the host sweep (this PC), and
+* the devices: resolve every one and decide its route once (a local
+  computation), ping all routable ones in **one** paced sweep (see
+  :mod:`netdiag.measure.icmp`), reading the ARP table before and after so the
+  evidence about each device is fresh, then diagnose each with the
+  ``route → reach → ports`` probes (in parallel; port checks only run for
+  devices that are actually present).
+
+Then the NIC counters are read again: errors that *increased during the test*
+are strong evidence of a physical-layer problem on this PC's link, and are
+folded into the host diagnosis.
+
+What is known so far is kept in a :class:`CheckProgress`, so a live view can
+name a problem as soon as it is found.
 """
 
 from __future__ import annotations
 
 import platform
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from functools import partial
+from typing import Any, Callable, Collection, Dict, Iterable, List, Optional, Sequence
 
 from . import netinfo
 from . import probes as _probes  # noqa: F401  -- registers built-in probes
-from .core import CheckResult, Context, Probe, Status, register
+from .core import CheckResult, Context, Probe, Status, get_probe, register
 from .diagnosis import Diagnosis, Engine
 from .i18n import Text, get_language, tr
 from .inventory import Device
 from .measure import ping_many
-from .measure.icmp import addresses_for
+from .measure.icmp import addresses_for, run_together
 from .netinfo import model as nm
 from .probes._common import default_ping_count, ping_settings
 from .probes.device import DeviceEvidence
@@ -38,8 +44,6 @@ from .probes.tcp import format_target, parse_tcp_targets
 
 DEVICE_PROBES = ["route", "reach", "ports"]
 DEVICE_WORKERS = 16
-
-ProgressFn = Callable[[str], None]
 
 
 @dataclass(frozen=True)
@@ -148,6 +152,35 @@ class CheckReport:
             "device_counts": counts,
             "devices": [d.to_dict() for d in self.devices],
         }
+
+
+class CheckProgress:
+    """What a running check knows so far, for a live view.
+
+    The measuring threads fill it in while the thread that called
+    :func:`run_check` reads it. Every entry has a single writer and none is
+    taken back, so no lock is needed.
+    """
+
+    def __init__(self, devices: Sequence[Device]) -> None:
+        self.devices = list(devices)
+        self.probe: Optional[str] = None  # the host check running now
+        self.host: List[CheckResult] = []  # the host checks that have finished
+        self.addresses: List[Optional[str]] = [None] * len(self.devices)
+        self.answered: Dict[str, int] = {}  # pings per address so far
+        self.lost: Dict[str, int] = {}
+        self.reports: List[Optional[DeviceReport]] = [None] * len(self.devices)
+
+    def pinging(self, addresses: List[Optional[str]], targets: Sequence[str]) -> None:
+        self.answered, self.lost = dict.fromkeys(targets, 0), dict.fromkeys(targets, 0)
+        self.addresses = addresses
+
+    def outcome(self, target: str, answered: bool) -> None:
+        """One ping's fate; called from the pinging thread."""
+        (self.answered if answered else self.lost)[target] += 1
+
+
+WatchFn = Callable[[CheckProgress], None]
 
 
 # ------------------------------------------------------------- live NIC errors
@@ -259,13 +292,16 @@ def run_check(
     skip: Optional[List[str]] = None,
     jobs: int = 1,
     include_host: bool = True,
-    progress: Optional[ProgressFn] = None,
-    on_probe: Optional[Callable[[str], None]] = None,
+    watch: Optional[WatchFn] = None,
 ) -> CheckReport:
     """Run the host sweep and (optionally) check every device.
 
-    Raises :class:`~netdiag.core.InputError` for a ``tcp_targets`` entry that
-    is not ``host:port``, before anything is measured.
+    ``watch(progress)`` is called about ten times a second, in the calling
+    thread, with what is known so far.
+
+    Raises :class:`~netdiag.core.InputError` for an unknown check name and for
+    a ``tcp_targets`` entry that is not ``host:port``, before anything is
+    measured.
     """
     devices = list(devices or [])
     cfg = dict(config or {})
@@ -274,10 +310,8 @@ def run_check(
             format_target(h, p) for h, p in parse_tcp_targets(cfg["tcp_targets"])
         ]
     started = time.time()
-
-    def say(msg: str) -> None:
-        if progress is not None:
-            progress(msg)
+    stop = cfg["_stop"] = threading.Event()
+    progress = CheckProgress(devices)
 
     netinfo.clear_cache()
     hn = netinfo.snapshot()
@@ -290,15 +324,43 @@ def run_check(
 
     # The reasoning costs a few strings; the report shows it on --reasoning.
     engine = Engine(config=cfg, verbose=True)
-    if include_host:
-        say(tr("このPCのネットワークを確認中…", "Checking this PC's network…"))
-        host_diag = engine.run(only=only, skip=skip, jobs=jobs, on_probe=on_probe)
-    else:
-        host_diag = Diagnosis(results=[], hypotheses=[], healthy=True)
+    checks = engine.select(only=only, skip=skip) if include_host else []
 
-    reports: List[DeviceReport] = []
-    if devices:
-        reports = _check_devices(devices, cfg, host_diag, hn, say)
+    def next_check(name: str) -> None:
+        if stop.is_set():
+            raise _Interrupted
+        progress.probe = name
+
+    def host() -> Diagnosis:
+        if not include_host:
+            return Diagnosis(results=[], hypotheses=[], healthy=True)
+        try:
+            return engine.run(
+                only=only,
+                skip=skip,
+                jobs=jobs,
+                on_probe=next_check,
+                on_result=progress.host.append,
+            )
+        finally:
+            progress.probe = None
+
+    def each_device() -> List[DeviceReport]:
+        if not devices:
+            return []
+        if "interface" in checks and _pc_is_offline(cfg):
+            reason = tr(
+                "このPCのネットワークアダプタに問題があるため未評価",
+                "not evaluated: this PC's network interface is down",
+            )
+            return [DeviceReport(device=d, skipped_reason=reason) for d in devices]
+        return _check_devices(devices, cfg, hn, progress, stop)
+
+    host_diag, reports = run_together(
+        [host, each_device],
+        stop,
+        meanwhile=(lambda: watch(progress)) if watch is not None else lambda: None,
+    )
 
     # Errors that grew during the whole measurement (host + devices). They
     # describe this PC and follow --only/--skip like every other check.
@@ -348,27 +410,22 @@ def _with_link_errors(
     return engine.diagnose(kept + extra, host_diag.reasoning)
 
 
+class _Interrupted(Exception):
+    """Ctrl-C ended the run: start nothing more. The caller sees the Ctrl-C."""
+
+
+def _pc_is_offline(cfg: Dict[str, Any]) -> bool:
+    """This PC has no working network, so nothing about a device can be told."""
+    return get_probe("interface")().run(Context(dict(cfg))).status == Status.FAIL
+
+
 def _check_devices(
     devices: List[Device],
     cfg: Dict[str, Any],
-    host_diag: Diagnosis,
     hn: netinfo.HostNetwork,
-    say: ProgressFn,
+    progress: CheckProgress,
+    stop: threading.Event,
 ) -> List[DeviceReport]:
-    iface = host_diag.results_by_name().get("interface")
-    if iface is not None and iface.status == Status.FAIL:
-        reason = tr(
-            "このPCのネットワークアダプタに問題があるため未評価",
-            "not evaluated: this PC's network interface is down",
-        )
-        return [DeviceReport(device=d, skipped_reason=reason) for d in devices]
-
-    say(
-        tr(
-            f"{len(devices)} 台の機器の経路を確認中…",
-            f"Resolving {len(devices)} device(s)…",
-        )
-    )
     resolved = addresses_for(
         (d.host for d in devices), timeout=float(cfg.get("dns_timeout", 3.0))
     )
@@ -381,38 +438,20 @@ def _check_devices(
     )
 
     neigh_before = {n.ip: n for n in netinfo.neighbors()}
-    ping = ping_settings(cfg.get)
     stats = {}
     window = 0.0
+    progress.pinging(addr, targets)
     if targets:
-        say(
-            tr(
-                f"{len(targets)} 台にping中（{ping['count']}回ずつ）…",
-                f"Pinging {len(targets)} device(s) ({ping['count']} each)…",
-            )
-        )
         t0 = time.monotonic()
-        stats = ping_many(targets, **ping)
+        stats = ping_many(
+            targets, on_outcome=progress.outcome, **ping_settings(cfg.get)
+        )
         window = time.monotonic() - t0
     neigh_after = {n.ip: n for n in netinfo.neighbors()} if targets else {}
-    # Silent devices on an ARP link: wait for their ARP entry to settle, in
-    # parallel.
-    silent = [
-        ip
-        for ip in targets
-        if stats.get(ip) is not None
-        and not stats[ip].any_reply
-        and hn.decide_route(ip).arp
-    ]
-    if silent:
-        with ThreadPoolExecutor(max_workers=min(16, len(silent))) as pool:
-            for ip, n in zip(silent, pool.map(_settled_neighbor, silent)):
-                if n is not None:
-                    neigh_after[ip] = n
 
-    say(tr("機器ごとに診断中…", "Diagnosing each device…"))
-
-    def one(i: int) -> DeviceReport:
+    def one(i: int) -> None:
+        if stop.is_set():
+            raise _Interrupted
         d = devices[i]
         ip = addr[i]
         dcfg = dict(cfg)
@@ -434,12 +473,33 @@ def _check_devices(
             DEVICE_PROBES if d.ports else [p for p in DEVICE_PROBES if p != "ports"]
         )
         diag = reconcile_device(engine, engine.run(only=probes))
-        return DeviceReport(device=d, diagnosis=diag)
+        progress.reports[i] = DeviceReport(device=d, diagnosis=diag)
 
-    with ThreadPoolExecutor(
-        max_workers=max(1, min(DEVICE_WORKERS, len(devices)))
-    ) as pool:
-        return list(pool.map(one, range(len(devices))))
+    def diagnose(which: Iterable[int]) -> None:
+        run_together([partial(one, i) for i in which], stop, DEVICE_WORKERS)
+
+    def silent(ip: Optional[str]) -> bool:
+        return ip in stats and not stats[ip].any_reply
+
+    # The OS is still asking for some silent devices. Their entries are followed
+    # from now on, not when their turn comes: a device is present only if it
+    # answered ARP during the sweep, and that gets harder to tell with time.
+    asked = {
+        ip
+        for ip in targets
+        if silent(ip)
+        and _being_verified(neigh_after.get(ip))
+        and hn.decide_route(ip).arp
+    }
+
+    def wait_for_arp() -> None:
+        neigh_after.update(_settled_neighbors(asked, stop))
+        diagnose(i for i, ip in enumerate(addr) if ip in asked)
+
+    others = [i for i, ip in enumerate(addr) if ip not in asked]
+    others.sort(key=lambda i: silent(addr[i]))
+    run_together([partial(diagnose, others), wait_for_arp], stop)
+    return [r for r in progress.reports if r is not None]
 
 
 def _pingable(dec: nm.RouteDecision) -> bool:
@@ -455,18 +515,23 @@ def _pingable(dec: nm.RouteDecision) -> bool:
 ARP_SETTLE_S = 8.0
 
 
-def _settled_neighbor(ip: str) -> Optional[nm.Neighbor]:
-    """The ARP entry for *ip* once the OS has finished verifying it."""
+def _being_verified(n: Optional[nm.Neighbor]) -> bool:
+    return n is not None and n.state in (nm.NEIGH_DELAY, nm.NEIGH_PROBE)
+
+
+def _settled_neighbors(
+    ips: Collection[str], stop: threading.Event
+) -> Dict[str, nm.Neighbor]:
+    """The ARP entries of *ips*, each as the OS left it once it had verified it."""
+    settled: Dict[str, nm.Neighbor] = {}
     deadline = time.monotonic() + ARP_SETTLE_S
-    n = netinfo.neighbor(ip)
     while (
-        n is not None
-        and n.state in (nm.NEIGH_DELAY, nm.NEIGH_PROBE)
-        and time.monotonic() < deadline
+        len(settled) < len(ips) and time.monotonic() < deadline and not stop.wait(0.5)
     ):
-        time.sleep(0.5)
-        n = netinfo.neighbor(ip)
-    return n
+        for n in netinfo.neighbors():
+            if n.ip in ips and n.ip not in settled and not _being_verified(n):
+                settled[n.ip] = n
+    return settled
 
 
 def reconcile_device(engine: Engine, diag: Diagnosis) -> Diagnosis:
@@ -535,8 +600,8 @@ def _absent_or_none(ip: str, hn: netinfo.HostNetwork, table: Dict[str, Any]):
     FAILED/INCOMPLETE entry, which the table lookup already returns.) A tunnel
     or point-to-point link has no ARP, so a missing entry there says nothing.
     """
-    if not table:
+    if not hn.decide_route(ip).arp:
         return None
-    if hn.decide_route(ip).arp:
-        return netinfo.Neighbor(ip=ip, state="incomplete")
-    return None
+    if not table:  # not readable as a whole
+        return netinfo.neighbor(ip)
+    return netinfo.Neighbor(ip=ip, state="incomplete")

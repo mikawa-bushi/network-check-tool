@@ -27,11 +27,16 @@ def default_ping_count() -> int:
 
 
 def ping_settings(ctx_get) -> Dict[str, Any]:
-    """count/interval/timeout from a probe context (``ctx.get``)."""
+    """How a probe pings, from its context (``ctx.get``).
+
+    ``stop`` is the running check's: Ctrl-C reaches the main thread only, and
+    the probes run in others (see :func:`netdiag.runner.run_check`).
+    """
     return {
         "count": int(ctx_get("count") or default_ping_count()),
         "interval": float(ctx_get("interval") or 0.2),
         "timeout": float(ctx_get("ping_timeout") or 1.0),
+        "stop": ctx_get("_stop"),
     }
 
 

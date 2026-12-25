@@ -163,11 +163,20 @@ def ping(
     interval: float = DEFAULT_INTERVAL,
     timeout: float = DEFAULT_TIMEOUT,
     family: Optional[int] = None,
+    stop: Optional[threading.Event] = None,
 ) -> PingStats:
     """Ping one target. See :func:`ping_many`."""
     return ping_many(
-        [target], count=count, interval=interval, timeout=timeout, family=family
+        [target],
+        count=count,
+        interval=interval,
+        timeout=timeout,
+        family=family,
+        stop=stop,
     )[target]
+
+
+SampleFn = Callable[[str, float, Optional[float], Optional[str]], None]
 
 
 def ping_many(
@@ -176,6 +185,8 @@ def ping_many(
     interval: float = DEFAULT_INTERVAL,
     timeout: float = DEFAULT_TIMEOUT,
     family: Optional[int] = None,
+    stop: Optional[threading.Event] = None,
+    on_outcome: Optional[Callable[[str, bool], None]] = None,
 ) -> Dict[str, PingStats]:
     """Ping several targets concurrently; returns ``{target: PingStats}``.
 
@@ -183,18 +194,27 @@ def ping_many(
     (``NETDIAG_PING_METHOD=socket|system`` overrides). ``family`` 4/6 forces
     an address family.
 
-    Ctrl-C in the calling thread stops every pinger within about a second.
+    Ctrl-C in the calling thread, or setting *stop*, stops every pinger within
+    about a second.
+
+    ``on_outcome(target, answered)`` is called for each request once it is
+    answered or given up on; with the system ``ping``, when that target's run
+    ends. It runs in the pinging thread, where any delay would add to the
+    round-trip times: it may count, but not print.
     """
+
+    def on_sample(target, _sent_at, rtt, _error) -> None:
+        on_outcome(target, rtt is not None)
+
     return _run(
         targets,
         count=max(1, int(count)),
         interval=interval,
         timeout=timeout,
         family=family,
+        on_sample=on_sample if on_outcome is not None else None,
+        stop=stop,
     )
-
-
-SampleFn = Callable[[str, float, Optional[float], Optional[str]], None]
 
 
 def ping_stream(
@@ -295,12 +315,15 @@ _WIND_DOWN = 2.0  # seconds Ctrl-C waits for pingers to stop and reap their ping
 
 
 def run_together(
-    fns: Sequence[Callable[[], Any]], stop: threading.Event, limit: int = 0
+    fns: Sequence[Callable[[], Any]],
+    stop: threading.Event,
+    limit: int = 0,
+    meanwhile: Callable[[], None] = lambda: None,
 ) -> List[Any]:
     """Run *fns* side by side, at most *limit* at once (0: all), in order.
 
-    The caller waits in short slices. An untimed wait would hold Ctrl-C until
-    every ping had finished.
+    The caller waits in short slices and calls *meanwhile* between them. An
+    untimed wait would hold Ctrl-C until every ping had finished.
     On Ctrl-C it sets *stop*, which every pinger watches, gives them a moment
     to wind down and re-raises. A failure inside a function is re-raised here.
     """
@@ -325,7 +348,7 @@ def run_together(
     try:
         for done in finished:
             while not done.wait(0.1):
-                pass
+                meanwhile()
     except BaseException:
         stop.set()
         end = time.monotonic() + _WIND_DOWN
@@ -597,7 +620,7 @@ def _system_many(
         def one(t: str, fam: Optional[int]) -> PingStats:
             if stop.is_set():
                 return PingStats(target=t, method="system-ping", error="stopped")
-            return system_ping(
+            st = system_ping(
                 t,
                 count=count,
                 interval=interval,
@@ -605,6 +628,10 @@ def _system_many(
                 size=DEFAULT_SIZE,
                 family=fam,
             )
+            if on_sample is not None and st.error is None:
+                for rtt in [*st.rtts_ms, *[None] * st.lost]:
+                    on_sample(t, time.time(), rtt, None)
+            return st
 
         fns = [functools.partial(one, t, fam) for t, fam in jobs]
     limit = 32 if count is not None else 0

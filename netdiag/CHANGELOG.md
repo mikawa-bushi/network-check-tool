@@ -4,8 +4,32 @@ All notable changes to the `netdiag` package are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `soak` shows every device on the terminal while it measures: its latest
+  RTT, or how long it has been down, with its loss and drops so far. Problems
+  come first when the screen is too small for every device.
+- `soak` says what to check first, by the same rules as the report. With the
+  default settings that takes about 3 s from the start of a drop, or 2 s when
+  every device drops. It was only in the report at the end. The line is also
+  printed when stderr is not a terminal.
+- `check` shows each problem as soon as it finds it, before the report. With
+  the default settings, a device that has not answered a ping is named within
+  about two seconds.
+
 ### Fixed
 
+- `soak` counts a drop of this PC's own link once. A drop that was still going
+  on at the end of a `--bucket` cell counted twice, and a cable plugged in
+  during the soak counted as a drop.
+- `soak` on Linux reports a USB LAN adapter that is pulled out as a link drop.
+  It said nothing about it.
+- `soak` on a PC that slept no longer takes drops that are several seconds
+  apart for one. The time asleep counted as time between two pings.
+- Ctrl-C ends `check` at once also while it waits for the ARP entry of a device
+  that does not answer. That took up to 8 s.
+- A line break in a device name (Alt+Enter in Excel) becomes a space. It broke
+  the tables in the reports.
 - The `check` DNS test asks the DNS servers in the run's own network
   snapshot. A run longer than 5 seconds, such as `check --count 20`, used to
   read the network settings a second time. If they changed in between, it
@@ -16,6 +40,19 @@ All notable changes to the `netdiag` package are documented in this file.
 
 ### Changed
 
+- `check` tests this PC and the devices at the same time. On a test PC, a check
+  of 20 devices that answer took 2.2 s instead of 4.0 s. A device that does
+  not answer no longer holds up the diagnosis of the others.
+- `soak` on Linux looks at this PC's own link every second and reports a drop
+  at once. It used to wait for the end of the `--bucket` cell.
+- `soak` puts the time in front of its lines about this PC's link and NIC
+  errors, as for the devices.
+- `soak` prints no "no loss" lines on a terminal. The live view shows that.
+- With `TERM=dumb` there are no colours and no status lines. Such a terminal
+  cannot draw them.
+- `netdiag.runner.run_check` and `netdiag.scenario.run.run_scenario` take one
+  `watch` callback, called with everything known so far. It replaces
+  `progress` and `on_probe`.
 - netdiag reads its command line with the standard library. It used click.
   The options, help pages, usage errors and exit codes are the same as in
   0.6.0. `netdiag.cli.cli` and the commands in it are no longer click

@@ -413,7 +413,8 @@ def test_ports_ok_settles_an_icmp_silent_device():
     assert diag.results_by_name()["reach"].code == "reach.icmp_silent_ports_ok"
 
 
-def test_silent_on_link_devices_get_a_direct_arp_answer(monkeypatch):
+@pytest.mark.parametrize("table_is_readable", [True, False])
+def test_arp_tells_a_silent_device_that_is_gone(monkeypatch, table_is_readable):
     # No ARP answer -> definite absence; a device in the cache before the
     # test that still resolves stays "unknown".
     from netdiag import runner
@@ -421,21 +422,15 @@ def test_silent_on_link_devices_get_a_direct_arp_answer(monkeypatch):
     hn = _hn()
     monkeypatch.setattr(netinfo, "snapshot", lambda max_age=5.0: hn)
     monkeypatch.setattr(netinfo, "link_stats", lambda: {})
-    cached = Neighbor("192.168.3.40", mac="00:26:92:00:00:40", state="stale")
-    monkeypatch.setattr(netinfo, "neighbors", lambda: [cached])
-    answers = {
+    entries = {
         "192.168.3.40": Neighbor(
             "192.168.3.40", mac="00:26:92:00:00:40", state="stale"
         ),
         "192.168.3.41": Neighbor("192.168.3.41", state="failed"),
     }
-    asked = []
-
-    def fake_neighbor(ip):
-        asked.append(ip)
-        return answers.get(ip)
-
-    monkeypatch.setattr(netinfo, "neighbor", fake_neighbor)
+    table = list(entries.values()) if table_is_readable else []
+    monkeypatch.setattr(netinfo, "neighbors", lambda: table)
+    monkeypatch.setattr(netinfo, "neighbor", entries.get)
     monkeypatch.setattr(
         runner,
         "ping_many",
@@ -451,12 +446,12 @@ def test_silent_on_link_devices_get_a_direct_arp_answer(monkeypatch):
         Device(name="GONE", host="192.168.3.41"),
     ]
     rep = runner.run_check(devices, config={"internet": False}, only=["interface"])
-    assert sorted(asked) == ["192.168.3.40", "192.168.3.41"]  # only silent devices
     codes = {
         d.device.name: d.diagnosis.results_by_name()["reach"].code for d in rep.devices
     }
     assert codes["GONE"] == "reach.no_arp"
-    assert codes["CACHED"] == "reach.no_reply"  # an old cache entry proves nothing
+    if table_is_readable:  # an entry that was there before proves nothing
+        assert codes["CACHED"] == "reach.no_reply"
 
 
 def _fake_dns(monkeypatch):

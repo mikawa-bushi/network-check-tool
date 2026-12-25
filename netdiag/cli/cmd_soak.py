@@ -13,6 +13,7 @@ from typing import Dict, Iterator, List, Optional
 from ..core import ExitCode, InputError
 from ..i18n import Text, tr
 from ._app import (
+    Progress,
     cli,
     color_wanted,
     echo,
@@ -189,6 +190,7 @@ def soak(
     """
     from ..core import Status
     from ..report.common import Style
+    from ..report.live import soak_lines, where_to_look
     from ..report.soak import (
         cell_clock,
         csv_header,
@@ -225,6 +227,7 @@ def soak(
     if output:
         _check_writable(output)
     st = Style(color=color_wanted(no_color, err=True))
+    view = Progress(wanted=not quiet)
     progressive: Optional[str] = output if fmt == "csv" else None
     if progressive:
         # Written as the minutes complete, so a long run that is cut short (power,
@@ -234,7 +237,7 @@ def soak(
 
     def say(line: str) -> None:
         if not quiet:
-            echo(line, err=True)
+            view.log(line)
 
     def append_csv(closed) -> None:
         nonlocal progressive
@@ -242,12 +245,11 @@ def soak(
             with open(progressive, "a", encoding="utf-8", newline="") as fh:
                 fh.writelines(csv_rows(track, buckets) for track, buckets in closed)
         except OSError as e:
-            echo(
+            view.log(
                 tr(
                     f"注意: {progressive} に追記できません（{e.strerror or e}）。Excel などで開いていませんか。測定は続け、終了時にもう一度保存します",
                     f"Warning: cannot append to {progressive} ({e.strerror or e}); is it open in Excel? Measuring continues and the file is saved again at the end",
-                ),
-                err=True,
+                )
             )
             progressive = None
 
@@ -267,6 +269,11 @@ def soak(
                     f"{o.name} back (down {fmt_secs(o.duration())}, {o.lost} lost)",
                 )
             )
+        elif kind == "incident":
+            inc = data["incident"]
+            say(f"{hhmmss(inc.start)} → {where_to_look(inc, data['live'])}")
+        elif kind == "now" and view.enabled:
+            view.show(soak_lines(data["live"], st, view.rows))
         elif kind == "not_measured":
             t = data["track"]
             say(
@@ -288,6 +295,8 @@ def soak(
                         lossy.append(f"{track.name} {b.loss_pct:.1f}%")
             for start in sorted(by_start):  # report only cells that are complete
                 lossy = by_start[start]
+                if view.enabled and not lossy:
+                    continue  # the live view says so already
                 stamp = time.strftime(clock_fmt, time.localtime(start))
                 say(
                     f"{stamp} "
@@ -297,18 +306,19 @@ def soak(
                         else tr("損失なし", "no loss")
                     )
                 )
-            for e in data["nic"]:
+        elif kind == "nic":
+            for e in data["events"]:
                 if e.link_drops:
                     say(
-                        st.status(Status.FAIL)
+                        f"{hhmmss(e.ts)} {st.status(Status.FAIL)}"
                         + tr(
                             f" このPCのリンク切断: {e.interface}",
                             f" this PC's link dropped: {e.interface}",
                         )
                     )
-                elif e.errors:
+                else:
                     say(
-                        st.status(Status.WARN)
+                        f"{hhmmss(e.ts)} {st.status(Status.WARN)}"
                         + tr(
                             f" NICエラー増加: {e.interface} +{e.errors}",
                             f" NIC errors: {e.interface} +{e.errors}",
@@ -316,6 +326,7 @@ def soak(
                     )
         elif kind == "stopping":
             measured.append(True)
+            view.done()
             if data["reason"]:
                 say(
                     st.status(Status.UNKNOWN)
@@ -339,15 +350,18 @@ def soak(
         )
     )
     with _ctrl_c_once() as measured:
-        rep = run_soak(
-            devices,
-            duration=seconds,
-            interval=interval,
-            timeout=ping_timeout,
-            bucket=bucket,
-            min_lost=min_lost,
-            on_event=on_event,
-        )
+        try:
+            rep = run_soak(
+                devices,
+                duration=seconds,
+                interval=interval,
+                timeout=ping_timeout,
+                bucket=bucket,
+                min_lost=min_lost,
+                on_event=on_event,
+            )
+        finally:
+            view.done()
         measured.append(True)
         if fmt == "json":
             text = render_soak_json(rep)

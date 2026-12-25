@@ -5,11 +5,15 @@ field situation is exact. Every test is a case that used to give another
 verdict or exit code.
 """
 
+import threading
+import time
+from functools import partial
+
 import pytest
 
 from netdiag import netinfo
 from netdiag import runner as runner_mod
-from netdiag.core import CheckResult, Probe, Status, register
+from netdiag.core import CheckResult, InputError, Probe, Status, register
 from netdiag.core.probe import _REGISTRY
 from netdiag.inventory import Device
 from netdiag.measure import PingStats
@@ -25,6 +29,8 @@ from netdiag.netinfo.model import (
 )
 from netdiag.probes import device as device_probes
 from netdiag.report import render_check_text
+from netdiag.report.common import Style
+from netdiag.report.live import check_lines
 
 MAC = "00:00:5e:00:53:27"
 
@@ -58,25 +64,36 @@ def line(monkeypatch):
         "hn": HostNetwork(interfaces=[_eth()], source="test"),
         "replies": {},
         "table": [],
-        "lookups": {},
+        # address -> its ARP entry at each look after the pings, or a function
+        "arp": {},
         "pinged": [],
     }
     monkeypatch.setattr(netinfo, "snapshot", lambda max_age=5.0: state["hn"])
     monkeypatch.setattr(netinfo, "link_stats", lambda: {})
-    monkeypatch.setattr(netinfo, "neighbors", lambda: list(state["table"]))
 
-    def neighbor(ip):
-        seq = state["lookups"].get(ip)
-        return seq.pop(0) if seq else None
+    def neighbors():
+        table = list(state["table"])
+        for entry in state["arp"].values() if state["pinged"] else []:
+            if callable(entry):
+                table.append(entry())
+            else:
+                table.append(entry.pop(0) if len(entry) > 1 else entry[0])
+        return table
 
-    monkeypatch.setattr(netinfo, "neighbor", neighbor)
+    monkeypatch.setattr(netinfo, "neighbors", neighbors)
+    monkeypatch.setattr(
+        netinfo, "neighbor", lambda ip: {n.ip: n for n in neighbors()}.get(ip)
+    )
 
-    def ping_many(targets, count=10, **kw):
+    def ping_many(targets, on_outcome, count=10, **kw):
         state["pinged"].extend(targets)
-        return {t: state["replies"].get(t, _ping(t, 0)) for t in targets}
+        stats = {t: state["replies"].get(t, _ping(t, 0)) for t in targets}
+        for t, st in stats.items():
+            for k in range(st.sent):
+                on_outcome(t, k < st.received)
+        return stats
 
     monkeypatch.setattr(runner_mod, "ping_many", ping_many)
-    monkeypatch.setattr(runner_mod.time, "sleep", lambda s: None)
     return state
 
 
@@ -162,6 +179,126 @@ def test_host_checks_keep_their_own_ping_count(line):
     assert rep.settings["count"] >= 1
 
 
+# ----------------------------------------------------------------- the run
+
+
+def _no_port_answers(after_s):
+    def tcp_check_many(pairs, **kw):
+        time.sleep(after_s)
+        return {
+            (h, p): PortCheck(host=h, port=p, attempts=2, state="filtered")
+            for h, p in pairs
+        }
+
+    return tcp_check_many
+
+
+def test_the_devices_are_checked_while_this_pc_is(line, monkeypatch):
+    both = threading.Barrier(2, timeout=10)
+    ping_many = runner_mod.ping_many
+
+    def meeting_ping(targets, **kw):
+        both.wait()
+        return ping_many(targets, **kw)
+
+    monkeypatch.setattr(runner_mod, "ping_many", meeting_ping)
+
+    @register
+    class _Meeting(Probe):
+        name = "meeting"
+
+        def check(self, ctx):
+            both.wait()
+            return CheckResult.ok(self.name, "met")
+
+    line["replies"]["192.0.2.39"] = _ping("192.0.2.39", 10)
+    try:
+        rep = _check(
+            [Device(name="PLC", host="192.0.2.39")],
+            include_host=True,
+            only=["meeting"],
+        )
+    finally:
+        _REGISTRY.pop("meeting")
+    assert (rep.host_status, rep.devices[0].status) == (Status.OK, Status.OK)
+
+
+@pytest.mark.parametrize("waiting_for", ["arp", "ports"])
+def test_silent_devices_are_named_early_and_hold_up_no_other(
+    line, monkeypatch, waiting_for
+):
+    monkeypatch.setattr(device_probes, "tcp_check_many", _no_port_answers(0.8))
+    silent = [f"192.0.2.{i}" for i in range(1, runner_mod.DEVICE_WORKERS + 1)]
+    for ip in silent:
+        asked = Neighbor(ip, mac=MAC, state="delay")
+        failed = Neighbor(ip, state="failed")
+        stale = Neighbor(ip, mac=MAC, state="stale", confirmed_age=90)
+        line["arp"][ip] = [asked, asked, failed] if waiting_for == "arp" else [stale]
+    line["replies"]["192.0.2.99"] = _ping("192.0.2.99", 10)
+    ports = [502] if waiting_for == "ports" else []
+    screens = []
+    rep = _check(
+        [
+            *(Device(name=ip, host=ip, ports=ports) for ip in silent),
+            Device(name="192.0.2.99", host="192.0.2.99"),
+        ],
+        watch=lambda p: screens.append(check_lines(p, Style(unicode=True), 20)),
+    )
+    assert [
+        "… 1 of 17 devices diagnosed",
+        *(f"? {ip} — no ping reply so far (checking)" for ip in silent),
+    ] in screens
+    assert [d.device.host for d in rep.devices] == [*silent, "192.0.2.99"]
+    assert [d.status for d in rep.devices] == [Status.FAIL] * 16 + [Status.OK]
+
+
+def test_an_unknown_check_name_is_refused_before_anything_is_measured(line):
+    with pytest.raises(InputError):
+        _check(
+            [Device(name="PLC", host="192.0.2.39")], include_host=True, only=["nope"]
+        )
+    assert line["pinged"] == []
+
+
+def test_ctrl_c_ends_a_check_and_its_pings(line, monkeypatch):
+    told_to_stop = []
+
+    def ping_many(targets, stop, **kw):
+        told_to_stop.append(stop.wait(20))
+        return {t: _ping(t, 0) for t in targets}
+
+    def ctrl_c(_progress):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runner_mod, "ping_many", ping_many)
+    began = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        _check([Device(name="PLC", host="192.0.2.39")], watch=ctrl_c)
+    assert time.monotonic() - began < 2.0
+    assert told_to_stop == [True]
+
+
+def test_ctrl_c_does_not_wait_for_arp_or_start_the_port_check(line, monkeypatch):
+    line["arp"]["192.0.2.39"] = [Neighbor("192.0.2.39", mac=MAC, state="delay")]
+    ports = []
+    monkeypatch.setattr(
+        device_probes, "tcp_check_many", lambda *a, **kw: ports.append(a) or []
+    )
+
+    def ctrl_c_once_silent(progress):
+        if progress.lost.get("192.0.2.39") == 10:
+            raise KeyboardInterrupt
+
+    began = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        _check(
+            [Device(name="PLC", host="192.0.2.39", ports=[502])],
+            watch=ctrl_c_once_silent,
+        )
+    assert time.monotonic() - began < 1.5
+    assert ports == []
+
+
 # ------------------------------------------------------------------- route
 
 
@@ -226,7 +363,6 @@ def _arp_entry(line, confirmed_age):
         "192.0.2.39", mac=MAC, state="reachable", confirmed_age=confirmed_age
     )
     line["table"] = [entry]
-    line["lookups"]["192.0.2.39"] = [entry]
 
 
 def test_an_arp_answer_during_the_test_shows_a_silent_device_is_present(line):
@@ -262,13 +398,34 @@ def test_a_device_that_just_lost_power_is_not_called_present(
 
 
 def test_an_arp_entry_being_verified_is_waited_for(line):
-    line["lookups"]["192.0.2.39"] = [
+    line["arp"]["192.0.2.39"] = [
         Neighbor("192.0.2.39", mac=MAC, state="delay", confirmed_age=25),
         Neighbor("192.0.2.39", mac=MAC, state="probe", confirmed_age=30),
         Neighbor("192.0.2.39", mac=MAC, state="reachable", confirmed_age=0),
     ]
     rep = _check([Device(name="HMI", host="192.0.2.39")])
     assert _codes(rep)["reach"] == "reach.icmp_blocked"
+
+
+def test_a_present_device_is_not_called_dead_because_others_took_long(
+    line, monkeypatch
+):
+    def answered_arp(ip, at):
+        age = time.monotonic() - at
+        if age < 0:
+            return Neighbor(ip, mac=MAC, state="delay", confirmed_age=30)
+        return Neighbor(ip, mac=MAC, state="reachable", confirmed_age=age)
+
+    monkeypatch.setattr(device_probes, "tcp_check_many", _no_port_answers(1.2))
+    slow = [f"192.0.2.{i}" for i in range(1, 2 * runner_mod.DEVICE_WORKERS + 1)]
+    line["replies"] = {ip: _ping(ip, 10) for ip in slow}
+    now = time.monotonic()
+    cameras = {"192.0.2.98": now, "192.0.2.99": now + 0.3}
+    line["arp"] = {ip: partial(answered_arp, ip, at) for ip, at in cameras.items()}
+    devices = [Device(name=ip, host=ip, ports=[502]) for ip in slow]
+    rep = _check([*devices, *(Device(name=ip, host=ip) for ip in cameras)])
+    for i in (-2, -1):
+        assert _codes(rep, i)["reach"] == "reach.icmp_blocked"
 
 
 def test_a_silent_device_behind_a_tunnel_is_not_called_powered_off(line):

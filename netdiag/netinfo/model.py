@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import ipaddress
 from dataclasses import asdict, dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 # Normalised neighbour (ARP) states. Only REACHABLE/PERMANENT prove the device
 # answered ARP recently; STALE/DELAY/PROBE are inconclusive (old cache entries);
@@ -124,6 +124,13 @@ class LinkStats:
 
     def to_dict(self) -> Dict[str, Optional[int]]:
         return {k: v for k, v in asdict(self).items() if v is not None}
+
+
+class Link(NamedTuple):
+    """Whether an interface has a link now, and how often it has lost it."""
+
+    up: bool
+    drops: int  # since the interface appeared
 
 
 @dataclass

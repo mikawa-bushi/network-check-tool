@@ -298,12 +298,14 @@ class Engine:
         skip: Optional[List[str]] = None,
         jobs: int = 1,
         on_probe: Optional[Callable[[str], None]] = None,
+        on_result: Optional[Callable[[CheckResult], None]] = None,
     ) -> Diagnosis:
         """Run the selected probes and diagnose.
 
-        ``on_probe(name)``, if given, is called in the main thread just before each
-        probe is dispatched -- a hook for CLI progress feedback. It never runs
-        inside a worker thread, so it can safely write to a shared stream.
+        ``on_probe(name)``, if given, is called just before each probe is
+        dispatched, and ``on_result(result)`` once it has finished (with
+        ``jobs`` above 1, once its whole tier has). Both run in the thread that
+        called :meth:`run`, never in a worker of this engine.
         """
         ctx = Context(dict(self.config))
         names = self.select(only=only, skip=skip)
@@ -333,6 +335,8 @@ class Engine:
                 res, reason = tier_out[name]
                 ctx.results[name] = res
                 collected[name] = (res, reason)
+                if on_result is not None:
+                    on_result(res)
 
         # Emit in topological order regardless of completion order, so the
         # Diagnosis is identical to a serial run for any value of ``jobs``.

@@ -9,14 +9,16 @@ A spot check cannot catch a link that drops for eight seconds twice an hour.
 * **per-minute statistics** — sent, lost, median/p95/max RTT;
 * **unmeasured stretches** — time in which the device got no request at all
   (the PC slept, the process stalled, the pinger stopped);
-* the PC's own **NIC error counters and link drops**, sampled every minute.
+* the PC's own **link drops**, looked for every second, and **NIC error
+  counters**, sampled every minute.
 
 Outages that start together are grouped into incidents, and the grouping is
 the diagnosis: all devices at once points at this PC's cable/NIC or the common
 switch/upstream; a subset at a switch they share; a single device at its own
-cable, port or the device itself. Raw RTTs are kept only for the open minute
-plus a fixed-size reservoir; what accumulates is one small summary per device
-and minute, so overnight runs are fine.
+cable, port or the device itself. :class:`SoakLive` does the same while the
+soak runs, so the place to look is known seconds after a drop. Raw RTTs are
+kept only for the open minute plus a fixed-size reservoir; what accumulates is
+one small summary per device and minute, so overnight runs are fine.
 """
 
 from __future__ import annotations
@@ -28,22 +30,25 @@ import threading
 import time
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from .core import Status
 from .i18n import tr
 from .inventory import Device
 from .measure.stats import loss_upper_bound_pct, summarize
-from .netinfo import LinkStats
+from .netinfo import Link, LinkStats
 
 DEFAULT_BUCKET = 60.0
 MIN_LOST_FOR_OUTAGE = 2
 RESERVOIR = 4000
 MIN_GAP_S = 5.0  # no request for this long is a stretch that was not measured
 CLOCK_STEP_NOTE_S = 2.0
+LINK_CHECK_S = 1.0  # how often this PC's own links are looked at
+VIEW_S = 0.5  # how often a live view is told what is going on
 
 EventFn = Callable[[str, Dict[str, Any]], None]
 Span = Tuple[float, float]
+Drop = Tuple["DeviceTrack", "Outage"]
 
 
 def _ignore_event(kind: str, data: Dict[str, Any]) -> None:
@@ -148,9 +153,11 @@ class Incident:
     end: float
     devices: List[str]
     kind: str  # "all" | "some" | "single" | "unlocated"
-    members: List[Tuple["DeviceTrack", Outage]] = field(
-        default_factory=list, repr=False, compare=False
-    )
+    members: List[Drop] = field(default_factory=list, repr=False, compare=False)
+
+    @property
+    def in_progress(self) -> bool:
+        return any(o.end is None for _t, o in self.members)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -198,10 +205,14 @@ class DeviceTrack:
         self.buckets: Dict[float, Bucket] = {}
         self.outages: List[Outage] = []
         self.gaps: List[Span] = []
+        self.gaps_s = 0.0  # their total length
         self.first_ts: Optional[float] = None
         self.last_ts: Optional[float] = None
         self.streak = 0
         self.streak_start: Optional[float] = None
+        # The drop in progress. One that began with the first request joins
+        # ``outages`` only once the device answers: a device that never does
+        # is reported as unreachable instead.
         self.open: Optional[Outage] = None
         self.first_reply: Optional[float] = None
         self._reservoir: List[float] = []
@@ -244,32 +255,18 @@ class DeviceTrack:
             self.streak += 1
             if self.open is not None:
                 self.open.lost += 1
-            elif self.streak >= min_lost and self.first_reply is not None:
+            elif self.streak >= min_lost:
                 self.open = Outage(
                     self.name, self.device.host, self.streak_start, lost=self.streak
                 )
-                self.outages.append(self.open)
+                if self.first_reply is not None:
+                    self.outages.append(self.open)
                 events.append(("outage_start", self.open))
-            elif self.streak == min_lost:
-                # Down from the start: say so live. It becomes an outage only
-                # once the device answers (see below).
-                start = Outage(self.name, self.device.host, self.streak_start)
-                events.append(("outage_start", start))
             return events
         if self.first_reply is None:
             self.first_reply = ts
-            if self.streak >= min_lost:
-                # Down from the start: it is an outage once the device answers.
-                # One that never answers is reported as unreachable instead.
-                down = Outage(
-                    self.name,
-                    self.device.host,
-                    self.streak_start,
-                    end=ts,
-                    lost=self.streak,
-                )
-                self.outages.append(down)
-                events.append(("outage_end", down))
+            if self.open is not None:
+                self.outages.append(self.open)
         if not b.closed:
             b.rtts.append(rtt)
         self._sample(rtt)
@@ -283,6 +280,7 @@ class DeviceTrack:
 
     def _unmeasured(self, start: float, end: float) -> None:
         self.gaps.append((start, end))
+        self.gaps_s += end - start
         # Losses on both sides of a gap are not one drop, and an open drop has
         # no known end: it is cut where measuring stopped.
         if self.open is not None:
@@ -323,10 +321,11 @@ class DeviceTrack:
 
     @property
     def spacing(self) -> float:
-        """Average time between two requests to this device."""
-        if self.sent < 2 or self.first_ts is None or self.last_ts is None:
+        """Average time between two requests while this device was measured."""
+        steps = self.sent - 1 - len(self.gaps)
+        if steps < 1 or self.first_ts is None or self.last_ts is None:
             return 0.0
-        return (self.last_ts - self.first_ts) / (self.sent - 1)
+        return (self.last_ts - self.first_ts - self.gaps_s) / steps
 
     def rtt_summary(self) -> Dict[str, Optional[float]]:
         s = summarize(self._reservoir)
@@ -355,6 +354,18 @@ class DeviceTrack:
         return not any(
             o.start <= ts and (o.end is None or ts < o.end) for o in self.outages
         )
+
+    def drops_known(self, ts: float, until: float) -> bool:
+        """Is every drop that began at or before *ts* known by now?
+
+        *until* is the time up to which all samples have been processed.
+        """
+        last = max(ts, self.last_ts or ts)
+        if until > last + self.gap_s:  # not measured any more
+            return True
+        # The next request decides if a loss is the first of a drop.
+        undecided = 0 < self.streak and self.open is None and self.streak_start <= ts
+        return last > ts and not undecided
 
     def longest_outage(self, now: float) -> float:
         return max((o.duration(now) for o in self.outages), default=0.0)
@@ -427,6 +438,9 @@ class SoakRecorder:
         self.min_lost = max(1, min_lost)
         self.on_event = on_event
         self.clock = clock
+        # address -> (sent at, RTT) of the latest answered request, known up to
+        # ``window`` seconds before that sample is processed.
+        self.heard: Dict[str, Tuple[float, float]] = {}
         self._heap: List[Tuple[float, int, str, Optional[float], Optional[str]]] = []
         self._n = 0
         self._lock = threading.Lock()
@@ -439,6 +453,8 @@ class SoakRecorder:
         error: Optional[str] = None,
     ) -> None:
         ts = self.clock.from_wall(sent_at) if self.clock is not None else sent_at
+        if rtt is not None:
+            self.heard[target] = (ts, rtt)
         with self._lock:
             self._n += 1
             heapq.heappush(self._heap, (ts, self._n, target, rtt, error))
@@ -454,7 +470,7 @@ class SoakRecorder:
                 if error:
                     track.error = error
                 for kind, outage in track.add(ts, rtt, self.min_lost):
-                    self.on_event(kind, {"outage": outage})
+                    self.on_event(kind, {"track": track, "outage": outage})
 
     def flush(self, until: float = math.inf) -> None:
         """Process everything sent up to *until*; drop what was sent later."""
@@ -477,6 +493,16 @@ def _labels(tracks: List[DeviceTrack]) -> Dict[int, str]:
     }
 
 
+def request_spacing(tracks: List[DeviceTrack], interval: float) -> float:
+    """The longest average time between two requests to one device."""
+    return max([interval, *(t.spacing for t in tracks)])
+
+
+def start_tolerance(spacing: float) -> float:
+    """Drops that start within this many seconds of each other are one incident."""
+    return max(2 * spacing, 1.0)
+
+
 def group_incidents(
     tracks: List[DeviceTrack], now: float, tolerance: float
 ) -> List[Incident]:
@@ -487,34 +513,137 @@ def group_incidents(
     judged against the devices that were answering at that moment.
     """
     labels = _labels(tracks)
-    starts = sorted(
-        ((o.start, k, t, o) for k, t in enumerate(tracks) for o in t.outages),
-        key=lambda e: (e[0], e[1]),
-    )
-    incidents: List[Incident] = []
-    for start, _k, t, o in starts:
-        end = o.end if o.end is not None else now
-        if incidents and start <= incidents[-1].start + tolerance:
-            inc = incidents[-1]
-            inc.end = max(inc.end, end)
-            inc.members.append((t, o))
-        else:
-            incidents.append(Incident(start, end, [], "single", members=[(t, o)]))
+    incidents = _group([(t, o) for t in tracks for o in t.outages], tolerance)
     for inc in incidents:
-        down = {t.identity for t, _o in inc.members}
-        inc.devices = list(dict.fromkeys(labels[id(t)] for t, _o in inc.members))
-        witnesses = {
-            t.identity
-            for t in tracks
-            if t.identity not in down and t.answering_at(inc.start, tolerance)
-        }
-        if len(down) == 1:
-            inc.kind = "single" if witnesses else "unlocated"
-        elif len(down) >= math.ceil(0.8 * (len(down) + len(witnesses))):
-            inc.kind = "all"
-        else:
-            inc.kind = "some"
+        _locate(inc, tracks, labels, now, tolerance)
     return incidents
+
+
+def _group(drops: List[Drop], tolerance: float) -> List[Incident]:
+    """Drops that started together, in order of their start."""
+    incidents: List[Incident] = []
+    for track, outage in sorted(drops, key=lambda d: d[1].start):
+        if incidents and outage.start <= incidents[-1].start + tolerance:
+            incidents[-1].members.append((track, outage))
+        else:
+            start = outage.start
+            incidents.append(Incident(start, start, [], "single", [(track, outage)]))
+    return incidents
+
+
+def _locate(
+    inc: Incident,
+    tracks: List[DeviceTrack],
+    labels: Dict[int, str],
+    now: float,
+    tolerance: float,
+) -> None:
+    """Work out how far an incident reached, and so where to look."""
+    inc.end = max(now if o.end is None else o.end for _t, o in inc.members)
+    down = {t.identity for t, _o in inc.members}
+    inc.devices = list(dict.fromkeys(labels[id(t)] for t, _o in inc.members))
+    witnesses = {
+        t.identity
+        for t in tracks
+        if t.identity not in down and t.answering_at(inc.start, tolerance)
+    }
+    if len(down) == 1:
+        inc.kind = "single" if witnesses else "unlocated"
+    elif len(down) >= math.ceil(0.8 * (len(down) + len(witnesses))):
+        inc.kind = "all"
+    else:
+        inc.kind = "some"
+
+
+class SoakLive:
+    """A soak while it runs: what a live view can show at any moment.
+
+    Drops are grouped as :func:`group_incidents` groups them at the end, so the
+    place named while measuring is the one the report names. Devices silent
+    since the start are the exception: the report has no drop for them, so
+    here they are an incident of their own.
+    """
+
+    def __init__(
+        self,
+        tracks: List[DeviceTrack],
+        heard: Dict[str, Tuple[float, float]],
+        interval: float,
+        started: float,
+        deadline: float,
+    ) -> None:
+        self.tracks = tracks
+        self.heard = heard  # see SoakRecorder
+        self.interval = interval
+        self.started = self.now = started
+        self.deadline = deadline
+        self.labels = _labels(tracks)
+        self.links_down: List[str] = []  # this PC's own NICs that lost their link
+        self._new: List[Drop] = []  # how far these reached is not known yet
+        self._located: List[Incident] = []  # some device has not come back yet
+
+    def drop(self, track: DeviceTrack, outage: Outage) -> None:
+        """A device stopped answering."""
+        self._new.append((track, outage))
+
+    def locate(self, until: float) -> List[Incident]:
+        """The incidents no other device can join any more, each returned once.
+
+        *until* is the time up to which all samples have been processed.
+        """
+        tolerance = start_tolerance(request_spacing(self.tracks, self.interval))
+
+        def complete(inc: Incident, tracks: Iterable[DeviceTrack]) -> bool:
+            """No further drop of *tracks* can belong to *inc*."""
+            return all(t.drops_known(inc.start + tolerance, until) for t in tracks)
+
+        new = [d for d in self._new if not self._dropped_again(d, tolerance)]
+        self._located = [
+            i
+            for i in self._located
+            if i.in_progress or not complete(i, (t for t, _o in i.members))
+        ]
+        silent = [d for d in new if d[0].first_reply is None]
+        others = [d for d in new if d[0].first_reply is not None]
+        measured = [t for t in self.tracks if t.address]
+        done: List[Incident] = []
+        self._new = []
+        for inc in [*_group(silent, math.inf), *_group(others, tolerance)]:
+            down = {id(t) for t, _o in inc.members}
+            if complete(inc, (t for t in measured if id(t) not in down)):
+                _locate(inc, self.tracks, self.labels, self.now, tolerance)
+                done.append(inc)
+            else:
+                self._new += inc.members
+        self._located += done
+        return done
+
+    def _dropped_again(self, drop: Drop, tolerance: float) -> bool:
+        """Add *drop* to the incident its device was back from for a moment."""
+        track, outage = drop
+        for inc in self._located:
+            if outage.start <= inc.start + tolerance and any(
+                t is track for t, _o in inc.members
+            ):
+                inc.members.append(drop)
+                return True
+        return False
+
+    def is_down(self, track: DeviceTrack) -> bool:
+        """In a drop right now. A reply ends it here before it is processed."""
+        heard = self.heard.get(track.address)
+        return track.open is not None and (heard is None or heard[0] < track.open.start)
+
+    @property
+    def in_progress(self) -> List[Tuple[Incident, List[DeviceTrack]]]:
+        """The located incidents that are not over, oldest first, each with the
+        devices that have not come back, in list order."""
+        found = []
+        for inc in self._located:
+            out = {id(t) for t, o in inc.members if t.open is o and self.is_down(t)}
+            if out:
+                found.append((inc, [t for t in self.tracks if id(t) in out]))
+        return found
 
 
 def _intersect(a: List[Span], b: List[Span]) -> List[Span]:
@@ -598,9 +727,8 @@ class SoakReport:
 
     @cached_property
     def incidents(self) -> List[Incident]:
-        spacing = max((t.spacing for t in self.tracks), default=0.0)
-        tolerance = max(2 * self.interval, 2 * spacing, 1.0)
-        return group_incidents(self.tracks, self.finished_at, tolerance)
+        spacing = request_spacing(self.tracks, self.interval)
+        return group_incidents(self.tracks, self.finished_at, start_tolerance(spacing))
 
     @property
     def status(self) -> Status:
@@ -1109,22 +1237,59 @@ class SoakReport:
 # ---------------------------------------------------------------------- running
 
 
-def nic_deltas(
-    before: Dict[str, LinkStats],
-    after: Dict[str, LinkStats],
-    wired: List[str],
-    ts: float,
-) -> List[NicEvent]:
-    events = []
-    for name in wired:
-        if name in before and name in after:
-            d = after[name].delta(before[name])
-            errs, drops = d.errors_total(), d.link_drops()
-            if errs > 0 or drops > 0:
-                events.append(
-                    NicEvent(ts=ts, interface=name, errors=errs, link_drops=drops)
-                )
-    return events
+class NicWatch:
+    """This PC's wired NICs during a soak.
+
+    Their links are looked at often. The system counts how often each was lost,
+    so a drop that is over by the next look is seen too. An adapter that is
+    gone has lost its link. Errors are counted per cell; those in the cell of a
+    link drop belong to the drop.
+    """
+
+    def __init__(
+        self, wired: List[str], links: Dict[str, Link], counters: Dict[str, LinkStats]
+    ) -> None:
+        self.wired = wired
+        self.down: Set[str] = set()  # links lost since the start and not back yet
+        self._links = links  # at the last look
+        self._counters = counters  # as the cell began
+        self._dropped: Dict[str, NicEvent] = {}  # in this cell
+
+    def link_drops(self, links: Dict[str, Link], ts: float) -> List[NicEvent]:
+        """The links lost since the last look."""
+        events = []
+        for name in self.wired if links else []:
+            before, now = self._links.get(name), links.get(name)
+            if before is None:
+                drops = 0
+            elif now is None or now.drops < before.drops:  # gone, or gone and back
+                drops = int(before.up)
+            else:
+                drops = now.drops - before.drops
+            if now is not None and now.up:
+                self.down.discard(name)
+            elif drops:
+                self.down.add(name)
+            if drops:
+                self._dropped[name] = NicEvent(ts, name, link_drops=drops)
+                events.append(self._dropped[name])
+        self._links = links or self._links
+        return events
+
+    def errors(self, counters: Dict[str, LinkStats], ts: float) -> List[NicEvent]:
+        """The errors since the last cell ended."""
+        events = []
+        for name in self.wired:
+            if name not in self._counters or name not in counters:
+                continue
+            errors = counters[name].delta(self._counters[name]).errors_total()
+            if errors > 0 and name in self._dropped:
+                self._dropped[name].errors += errors
+            elif errors > 0:
+                events.append(NicEvent(ts, name, errors=errors))
+        self._counters = counters or self._counters
+        self._dropped = {}
+        return events
 
 
 def gap_threshold(interval: float, timeout: float, n_addresses: int) -> float:
@@ -1157,7 +1322,14 @@ def run_soak(
     on_event: EventFn = _ignore_event,
     tick: float = 0.25,
 ) -> SoakReport:
-    """Measure until *duration* elapses or Ctrl-C."""
+    """Measure until *duration* elapses or Ctrl-C.
+
+    ``on_event(kind, data)`` runs in the calling thread, with these kinds:
+    ``not_measured`` (track), ``outage_start`` and ``outage_end`` (track,
+    outage), ``incident`` once it is clear how far one reached (incident,
+    live), ``nic`` (events), ``tick`` when cells are complete (closed),
+    ``now`` twice a second (live, a :class:`SoakLive`) and ``stopping``.
+    """
     import platform
 
     from . import netinfo
@@ -1173,20 +1345,36 @@ def run_soak(
     for t in tracks:
         if not t.address:
             on_event("not_measured", {"track": t})
+
+    def drop_or_return(kind: str, data: Dict[str, Any]) -> None:
+        if kind == "outage_start":
+            live.drop(data["track"], data["outage"])
+        on_event(kind, data)
+
     rec = SoakRecorder(
         tracks,
         timeout=timeout,
         min_lost=min_lost,
-        on_event=on_event,
+        on_event=drop_or_return,
         clock=clock,
         interval=interval,
     )
-    hn = netinfo.snapshot()
-    wired = [i.name for i in hn.interfaces if i.kind == netinfo.KIND_ETHERNET]
-    counters = netinfo.link_stats()
+    interfaces = netinfo.snapshot().interfaces
+    wired = [i.name for i in interfaces if i.kind == netinfo.KIND_ETHERNET]
+    nic = NicWatch(wired, netinfo.links(), netinfo.link_stats())
     nic_events: List[NicEvent] = []
+
+    def nic_news(ts: float, cell_ends: bool) -> List[NicEvent]:
+        news = nic.link_drops(netinfo.links(), ts)
+        if cell_ends:
+            news += nic.errors(netinfo.link_stats(), ts)
+        nic_events.extend(news)
+        live.links_down = sorted(nic.down)
+        return news
+
     started = clock.now()
     deadline = started + duration
+    live = SoakLive(tracks, rec.heard, interval, started, deadline)
     outcome: Dict[str, Any] = {}
 
     def ping() -> None:
@@ -1205,19 +1393,18 @@ def run_soak(
     if addrs:
         pinger.start()
     next_tick = started + bucket
+    next_look = next_view = started
     interrupted = False
     try:
         while addrs and not stop.is_set():
             now = clock.now()
             if now >= deadline or not pinger.is_alive():
                 break
+            live.now = now
             watermark = now - rec.window
             rec.drain(watermark)
-            if now >= next_tick:
-                fresh = netinfo.link_stats()
-                events = nic_deltas(counters, fresh, wired, now)
-                counters = fresh or counters
-                nic_events.extend(events)
+            cell_ends = now >= next_tick
+            if cell_ends:
                 # Every sample sent before the watermark was drained above, so
                 # minutes ending there are complete.
                 closed = []
@@ -1225,10 +1412,20 @@ def run_soak(
                     buckets = t.close_until(watermark)
                     if buckets:
                         closed.append((t, buckets))
-                on_event("tick", {"closed": closed, "nic": events})
+                on_event("tick", {"closed": closed})
                 next_tick += bucket
                 if next_tick <= now:  # woke from a stall: one tick, not a backlog
                     next_tick = now + bucket
+            if cell_ends or now >= next_look:
+                news = nic_news(now, cell_ends)
+                if news:
+                    on_event("nic", {"events": news})
+                next_look = now + LINK_CHECK_S
+            for inc in live.locate(watermark):
+                on_event("incident", {"incident": inc, "live": live})
+            if now >= next_view:
+                on_event("now", {"live": live})
+                next_view = now + VIEW_S
             stop.wait(min(tick, max(0.0, deadline - now)))
         interrupted = stop.is_set()
     except KeyboardInterrupt:
@@ -1249,7 +1446,7 @@ def run_soak(
         st = stats.get(t.address) if t.address else None
         if st is not None and st.error:
             t.error = st.error
-    nic_events.extend(nic_deltas(counters, netinfo.link_stats(), wired, clock.now()))
+    nic_news(clock.now(), cell_ends=True)
     for t in tracks:
         t.finish()
     return SoakReport(
