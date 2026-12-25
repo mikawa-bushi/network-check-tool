@@ -16,6 +16,14 @@ All notable changes to the `netdiag` package are documented in this file.
 - `check` shows each problem as soon as it finds it, before the report. With
   the default settings, a device that has not answered a ping is named within
   about two seconds.
+- `check` says where to look first, in a line right under the verdict. It
+  compares the devices that do not answer with those on the same NIC that do.
+  One silent device points at that device, several at the switch, cabling or
+  power they share, all behind one router at that router, and all on one NIC at
+  this PC. Groups of the device list are named. Packet loss, devices in another
+  subnet and a NIC without a link get such a line too. The JSON report has the
+  result as `where_to_look`. While `check` runs, a line already says which
+  devices are silent together.
 
 ### Fixed
 
@@ -26,8 +34,13 @@ All notable changes to the `netdiag` package are documented in this file.
   It said nothing about it.
 - `soak` on a PC that slept no longer takes drops that are several seconds
   apart for one. The time asleep counted as time between two pings.
+- `check` no longer blames the subnet when one device behind the default gateway
+  does not answer and another device of its network does. It now says that the
+  device does not answer.
 - Ctrl-C ends `check` at once also while it waits for the ARP entry of a device
   that does not answer, or for a port. That took up to 8 s, or 6 s for a port.
+- A slow device that loses no more pings than its limit allows gets the code
+  `reach.latency`. It got `reach.loss`.
 - A line break in a device name (Alt+Enter in Excel) becomes a space. It broke
   the tables in the reports.
 - The `check` DNS test asks the DNS servers in the run's own network
@@ -46,6 +59,8 @@ All notable changes to the `netdiag` package are documented in this file.
 - `check` reads the table of MAC vendors once. It read the table for every device
   that it diagnosed at the same time. On a test PC that has such a table, this
   saves 0.6 s and 300 MB of memory in a check of 24 devices.
+- The `check` report lists devices with the same cause together and gives their
+  next steps once.
 - `check` on Linux tries the listed ports of a device that does not answer ping
   while the system still asks for it by ARP. A device that ignores ping but
   answers on a port no longer waits for ARP, which took about 3 s.

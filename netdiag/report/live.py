@@ -10,9 +10,10 @@ from __future__ import annotations
 from typing import List, NamedTuple, Optional, Tuple
 
 from ..core import CheckResult, Status
+from ..diagnosis.scope import Scope, Seen, Sighting, scopes
 from ..i18n import tr
 from ..probes._common import fmt_ms
-from ..runner import CheckProgress, DeviceReport
+from ..runner import CheckProgress, DeviceReport, gateway_sighting
 from ..soak import DeviceTrack, Incident, SoakLive, fmt_secs, hhmmss
 from .common import Style
 from .text import _fmt_pct, _table, device_cells
@@ -41,7 +42,8 @@ def check_lines(p: CheckProgress, st: Style, rows: int) -> List[str]:
         stage.append(tr(f"機器 {n}台中 {up}台が応答", f"{up} of {n} devices answer"))
     elif n:
         stage.append(tr(f"機器 {n}台を確認中", f"checking {n} device(s)"))
-    found = [_host_problem(r) for r in list(p.host)]
+    found: List[Optional[_Problem]] = [*_in_common(p)]
+    found += [_host_problem(r) for r in list(p.host)]
     found += [_device_problem(p, i) for i in range(n)]
     problems = sorted(
         (f for f in found if f is not None), key=lambda f: _NEWS.index(f.status)
@@ -54,6 +56,50 @@ def check_lines(p: CheckProgress, st: Style, rows: int) -> List[str]:
 class _Problem(NamedTuple):
     status: Status
     text: str
+
+
+def _in_common(p: CheckProgress) -> List[_Problem]:
+    """What several devices share, once each had its chance to answer."""
+    reports = list(p.reports)
+    if all(r is not None for r in reports):
+        found = scopes([r.sighting for r in reports], gateway_sighting(list(p.host)))
+        return [_Problem(s.status, s.summary) for s in found]
+    sightings = []
+    for device, report, address in zip(p.devices, reports, p.addresses):
+        if report is not None:
+            seen = report.sighting.seen
+        elif address not in p.answered:  # not pinged
+            seen = None
+        elif p.answered[address]:
+            seen = Seen.PRESENT
+        elif _quiet(p, address):
+            seen = Seen.SILENT
+        else:
+            return []
+        sightings.append(Sighting(device, seen, address))
+    return [
+        _Problem(Status.UNKNOWN, _silent_so_far(s))
+        for s in scopes(sightings)
+        if s.problem is Seen.SILENT and len(s.having) > 1
+    ]
+
+
+def _silent_so_far(s: Scope) -> str:
+    n = len(s.having)
+    if not s.others:
+        return tr(
+            f"どの機器も ping に応答しません（{n}台、確認中）",
+            f"none of the {n} devices answers ping so far (checking)",
+        )
+    return tr(
+        f"{n}台が ping に応答なし（確認中。{s.who()}。{s.witness()}）",
+        f"{n} devices do not answer ping so far (checking; {s.who()}; {s.witness()})",
+    )
+
+
+def _quiet(p: CheckProgress, address: str) -> bool:
+    """It has had its chance to answer a ping, and has not."""
+    return not p.answered.get(address) and p.lost.get(address, 0) >= 2
 
 
 def _host_problem(r: CheckResult) -> Optional[_Problem]:
@@ -69,7 +115,7 @@ def _device_problem(p: CheckProgress, i: int) -> Optional[_Problem]:
         if report.status not in _NEWS:
             return None
         return _Problem(report.status, f"{label} — {_finding(report)}")
-    if address and not p.answered.get(address) and p.lost.get(address, 0) >= 2:
+    if address and _quiet(p, address):
         # Some devices never answer ping, so this is not a verdict yet.
         text = tr("pingに応答なし（確認中）", "no ping reply so far (checking)")
         return _Problem(Status.UNKNOWN, f"{label} — {text}")

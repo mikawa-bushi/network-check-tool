@@ -15,7 +15,7 @@ from .. import __version__
 from ..core import Status
 from ..i18n import get_language, tr
 from .common import confidence_word, status_word
-from .data import hypothesis_runbook
+from .data import Cause, causes
 from .text import device_cells
 
 _CSS = """
@@ -34,6 +34,7 @@ h1 { font-size: 1.35rem; margin: 0 0 .25rem; } h2 { font-size: 1.1rem; margin: 1
   background: var(--card); font-weight: 600; margin: 1rem 0; }
 .verdict.ok { border-color: var(--ok); } .verdict.warn { border-color: var(--warn); }
 .verdict.fail { border-color: var(--fail); } .verdict.unknown { border-color: var(--unknown); }
+.verdict p { margin: .3rem 0 0; }
 table { border-collapse: collapse; width: 100%; font-size: .88rem; }
 th, td { padding: .35rem .5rem; border-bottom: 1px solid var(--line); text-align: left;
   vertical-align: top; }
@@ -89,14 +90,20 @@ def _results_table(results) -> str:
     return f"<table><thead>{head}</thead><tbody>{''.join(rows)}</tbody></table>"
 
 
-def _hypothesis_html(subject: str, h, index: int) -> str:
-    steps = "".join(f"<li>{_esc(s)}</li>" for s in hypothesis_runbook(h))
-    ev = "".join(f"<li>{_esc(e)}</li>" for e in h.evidence)
-    conf = tr("確信度", "confidence") + f": {confidence_word(h.confidence)}"
-    title = f"{index}. {subject} — {h.summary}"
+def _cause_html(cause: Cause, index: int) -> str:
+    steps = "".join(f"<li>{_esc(s)}</li>" for s in cause.steps)
+    heads, evidence = "", ""
+    for i, (subject, h) in enumerate(cause.found, index):
+        shown = "".join(f"<li>{_esc(e)}</li>" for e in h.evidence)
+        shown = f"<ul class='ev'>{shown}</ul>" if shown else ""
+        if shown != evidence:  # one that several devices share comes once
+            heads += evidence
+            evidence = shown
+        conf = tr("確信度", "confidence") + f": {confidence_word(h.confidence)}"
+        title = f"{i}. {subject} — {h.summary}"
+        heads += f"<h3>{_esc(title)} <span class='conf'>[{_esc(conf)}]</span></h3>"
     return (
-        f"<div class='hyp {h.confidence}'><h3>{_esc(title)} <span class='conf'>[{_esc(conf)}]</span></h3>"
-        + (f"<ul class='ev'>{ev}</ul>" if ev else "")
+        f"<div class='hyp {cause.found[0][1].confidence}'>{heads}{evidence}"
         + (
             f"<p>{tr('次の確認手順:', 'Next steps:')}</p><ol>{steps}</ol>"
             if steps
@@ -104,8 +111,8 @@ def _hypothesis_html(subject: str, h, index: int) -> str:
         )
         + (
             f"<p class='cons'>{tr('連動して失敗/未評価: ', 'Consequent failures: ')}"
-            f"{_esc(', '.join(h.consequences))}</p>"
-            if h.consequences
+            f"{_esc(', '.join(cause.consequences))}</p>"
+            if cause.consequences
             else ""
         )
         + "</div>"
@@ -143,10 +150,11 @@ def render_check_html(report) -> str:
         f"{k}={v}" for k, v in report.settings.items() if v is not None
     )
 
+    look = "".join(f"<p>→ {_esc(s.summary)}</p>" for s in report.where_to_look)
     parts: List[str] = [
         f"<h1>netdiag {tr('ネットワーク診断レポート', 'network check report')}</h1>",
         f"<div class='meta'>{meta}</div>",
-        f"<div class='verdict {status.value}'>{_esc(status.symbol)} {_esc(verdict)}</div>",
+        f"<div class='verdict {status.value}'>{_esc(status.symbol)} {_esc(verdict)}{look}</div>",
     ]
     if report.devices:
         head = [
@@ -182,20 +190,13 @@ def render_check_html(report) -> str:
             f"<tbody>{''.join(rows)}</tbody></table>"
         )
 
-    hyps: List[str] = []
-    n = 0
-    for h in report.host.hypotheses:
-        n += 1
-        hyps.append(_hypothesis_html(tr("このPC", "This PC"), h, n))
-    for dr in report.devices:
-        if dr.diagnosis is None:
-            continue
-        for h in dr.diagnosis.hypotheses:
-            n += 1
-            hyps.append(_hypothesis_html(dr.device.label, h, n))
-    if hyps:
+    found = causes(report)
+    if found:
         parts.append(f"<h2>{tr('診断と次の確認', 'Diagnosis and next steps')}</h2>")
-        parts.extend(hyps)
+    n = 1
+    for cause in found:
+        parts.append(_cause_html(cause, n))
+        n += len(cause.found)
 
     if report.host_checked:
         parts.append(f"<h2>{tr('このPCのネットワーク', 'This PC')}</h2>")

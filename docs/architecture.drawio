@@ -85,7 +85,7 @@
         <mxCell id="f_diag" value="診断" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#fafafa;strokeColor=#9e9e9e;dashed=1;verticalAlign=top;align=left;spacingLeft=10;spacingTop=2;fontStyle=1;fontSize=13;container=1;collapsible=0;" vertex="1" parent="1">
           <mxGeometry x="20" y="434" width="452" height="290" as="geometry" />
         </mxCell>
-        <mxCell id="engine" value="&lt;b&gt;diagnosis/&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px'&gt;engine.py: 選択 → 依存順 → 段ごとに並列&lt;br&gt;rules.py: 推定原因と次の手順&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="f_diag">
+        <mxCell id="engine" value="&lt;b&gt;diagnosis/&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px'&gt;engine.py: 選択 → 依存順 → 段ごとに並列&lt;br&gt;rules.py: 推定原因と次の手順&lt;br&gt;scope.py: 機器どうしを比べ、まず見る場所を示す&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="f_diag">
           <mxGeometry x="20" y="32" width="272" height="64" as="geometry" />
         </mxCell>
         <mxCell id="registry" value="&lt;b&gt;core/probe.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px'&gt;Probe と登録表&lt;br&gt;＋ plugins.py&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="f_diag">

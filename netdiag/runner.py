@@ -25,7 +25,7 @@ from __future__ import annotations
 import platform
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set
 
@@ -33,6 +33,7 @@ from . import netinfo
 from . import probes as _probes  # noqa: F401  -- registers built-in probes
 from .core import CheckResult, Context, Probe, Status, get_probe, register
 from .diagnosis import Diagnosis, Engine
+from .diagnosis.scope import ANSWERS, Scope, Seen, Sighting, scopes
 from .i18n import Text, get_language, tr
 from .inventory import Device
 from .measure import PortCheck, ping_many
@@ -97,6 +98,28 @@ class DeviceReport:
             vendor=detail.get("vendor") or "",
         )
 
+    @property
+    def sighting(self) -> Sighting:
+        """What came back from the device, to compare it with the others."""
+        route, reach, ports = map(self.result, ("route", "reach", "ports"))
+        path = route.code if route is not None else ""
+        way = route.detail if route is not None else {}
+        seen: Optional[Seen] = None
+        if path == "route.link_down":
+            seen = Seen.LINK_DOWN
+        elif path in ("route.no_route", "route.default_only"):
+            seen = Seen.OTHER_SUBNET
+        elif path in ("route.self", "route.loopback") or reach is None:
+            pass  # nothing went over the network
+        elif _no_sign_of_life(reach, ports):
+            seen = Seen.SILENT
+        elif reach.code == "reach.loss":
+            seen = Seen.LOSS
+        elif reach.status not in (Status.SKIP, Status.UNKNOWN):
+            seen = _answer(reach)
+        nic = way.get("interface") if path != "route.ambiguous" else None
+        return Sighting(self.device, seen, way.get("address"), nic, way.get("gateway"))
+
     def to_dict(self) -> Dict[str, Any]:
         from .report import diagnosis_to_dict
 
@@ -133,6 +156,13 @@ class CheckReport:
         """The verdict's exit code (see :class:`~netdiag.core.ExitCode`)."""
         return self.status.exit_code
 
+    @property
+    def where_to_look(self) -> List[Scope]:
+        """What the devices have in common, and so what to check first."""
+        return scopes(
+            [d.sighting for d in self.devices], gateway_sighting(self.host.results)
+        )
+
     def to_dict(self) -> Dict[str, Any]:
         from .report import diagnosis_to_dict
 
@@ -151,8 +181,23 @@ class CheckReport:
             "host_status": self.host_status.value,
             "host": diagnosis_to_dict(self.host) if self.host_checked else None,
             "device_counts": counts,
+            "where_to_look": [s.to_dict() for s in self.where_to_look],
             "devices": [d.to_dict() for d in self.devices],
         }
+
+
+def gateway_sighting(host: Iterable[CheckResult]) -> Optional[Sighting]:
+    """What came back from this PC's default gateway, if it answered."""
+    for r in host:
+        if r.code in ("gateway.ok", "gateway.degraded", "gateway.icmp_blocked"):
+            ip, nic = r.detail["gateway"], r.detail["interface"]
+            return Sighting(Device("gateway", ip), _answer(r), ip, nic)
+    return None
+
+
+def _answer(r: CheckResult) -> Seen:
+    """What *r* says about something that did answer: were all pings answered?"""
+    return Seen.OK if r.metrics.get("loss_pct") == 0 else Seen.PRESENT
 
 
 class CheckProgress:
@@ -530,7 +575,9 @@ def _check_devices(
     others = [i for i, ip in enumerate(addr) if ip not in asked]
     others.sort(key=lambda i: silent(addr[i]))
     run_together([partial(diagnose, others), settle], stop)
-    return [r for r in progress.reports if r is not None]
+    reports = [r for r in progress.reports if r is not None]
+    settle_routes(Engine(config=cfg, verbose=True), reports)
+    return reports
 
 
 def _pingable(dec: nm.RouteDecision) -> bool:
@@ -569,18 +616,14 @@ def _follow_arp(
 
 
 def reconcile_device(engine: Engine, diag: Diagnosis) -> Diagnosis:
-    """Let later evidence settle an earlier, inconclusive verdict.
+    """Let an open port settle the verdict on a device that ignores ping.
 
-    * A device that ignores ping but whose service ports accept connections is
-      working: the application traffic is what matters on the line. ICMP
-      silence is then reported as a note (OK), not a warning that sends
-      someone hunting.
-    * A device that only the default gateway leads to, and that answered
-      neither ping nor TCP, is most likely in another subnet on this line:
-      the route is then the cause, not the device's power.
+    It is working: the application traffic is what matters on the line. ICMP
+    silence is then reported as a note (OK), not a warning that sends someone
+    hunting.
     """
     by = diag.results_by_name()
-    route, reach, ports = by.get("route"), by.get("reach"), by.get("ports")
+    reach, ports = by.get("reach"), by.get("ports")
     if (
         reach is not None
         and ports is not None
@@ -594,23 +637,48 @@ def reconcile_device(engine: Engine, diag: Diagnosis) -> Diagnosis:
             "does not answer ping, but its service ports work",
         )
         return engine.diagnose(diag.results, diag.reasoning)
-    if (
-        route is not None
-        and route.code == "route.via_default"
-        and _no_sign_of_life(reach, ports)
-    ):
-        local = route.detail.get("local_networks")
-        gateway = route.detail.get("gateway")
-        route.status = Status.FAIL
-        route.code = "route.default_only"
-        route.summary = tr(
+    return diag
+
+
+def settle_routes(engine: Engine, reports: Sequence[DeviceReport]) -> None:
+    """Decide on the silent devices that only the default gateway leads to.
+
+    Such a device is most likely in another subnet on this line: the route is
+    then the cause, not the device's power. Not so when another device of its
+    network answers, because then the gateway does lead there.
+    """
+    networks: Dict[str, List[DeviceReport]] = {}
+    for r in reports:
+        route = r.result("route")
+        if route is not None and route.code == "route.via_default":
+            # Its /24: how large a network behind a router is, is not known.
+            network = route.detail["address"].rpartition(".")[0]
+            networks.setdefault(network, []).append(r)
+    for devices in networks.values():
+        if any(r.sighting.seen in ANSWERS for r in devices):
+            continue
+        for r in devices:
+            if r.diagnosis is not None and r.sighting.seen is Seen.SILENT:
+                results = [
+                    _unreachable(x) if x.name == "route" else x
+                    for x in r.diagnosis.results
+                ]
+                r.diagnosis = engine.diagnose(results, r.diagnosis.reasoning)
+
+
+def _unreachable(route: CheckResult) -> CheckResult:
+    local, gateway = route.detail.get("local_networks"), route.detail.get("gateway")
+    return replace(
+        route,
+        status=Status.FAIL,
+        code="route.default_only",
+        summary=tr(
             f"このPCのネットワーク（{local}）に含まれず、デフォルトゲートウェイ {gateway} "
             "経由でも応答がありません — サブネット不一致の疑い",
             f"not in this PC's subnets ({local}); only the default gateway "
             f"{gateway} leads there, and the device did not answer — subnet mismatch?",
-        )
-        return engine.diagnose(diag.results, diag.reasoning)
-    return diag
+        ),
+    )
 
 
 def _no_sign_of_life(
@@ -618,7 +686,7 @@ def _no_sign_of_life(
 ) -> bool:
     if reach is None:
         return False
-    if reach.code == "reach.no_reply":
+    if reach.code in ("reach.no_reply", "reach.no_arp"):
         return True
     return (
         reach.code == "reach.no_icmp"

@@ -269,6 +269,8 @@ def test_silent_devices_are_named_early_and_hold_up_no_other(
     )
     assert [
         "… 1 of 17 devices diagnosed",
+        "? 16 devices do not answer ping so far (checking; 192.0.2.1, 192.0.2.2, "
+        "192.0.2.3, 192.0.2.4, 192.0.2.5 and 11 more; 1 other answers)",
         *(f"? {ip} — no ping reply so far (checking)" for ip in silent),
     ] in screens
     assert [d.device.host for d in rep.devices] == [*silent, "192.0.2.99"]
@@ -340,6 +342,73 @@ def test_a_silent_device_only_the_default_gateway_leads_to_is_a_subnet_mismatch(
     assert "reach" in diag.primary.consequences
     assert "subnet mismatch" in diag.results_by_name()["route"].summary
     assert any("198.51.100.x/24" in s for s in diag.primary.runbook)
+
+
+@pytest.mark.parametrize("answers", ["ping", "a port"])
+def test_a_silent_device_is_not_in_another_subnet_when_its_neighbour_answers(
+    line, monkeypatch, answers
+):
+    """An office PC checks a line behind its router, and one device is off."""
+    _with_default_gateway(line)
+    up = Device(name="PLC-0", host="198.51.100.40")
+    if answers == "ping":
+        line["replies"][up.host] = _ping(up.host, 10)
+    else:  # the router lets no ping through
+        up.ports = [502]
+        monkeypatch.setattr(device_probes, "tcp_check_many", _ports("open", 0.2))
+    rep = _check(
+        [
+            up,
+            Device(name="PLC-1", host="198.51.100.41"),
+            Device(name="PLC-2", host="203.0.113.41"),
+        ]
+    )
+    assert _codes(rep, 1) == {"route": "route.via_default", "reach": "reach.no_reply"}
+    assert _codes(rep, 2)["route"] == "route.default_only"  # nothing answers there
+    assert [s.summary for s in rep.where_to_look] == [
+        "PLC-1 does not answer: check its power, cable and switch port (1 other "
+        "answers)",
+        "PLC-2 is in another subnet than this PC: check the path past the gateway, "
+        "or this PC's IP settings (1 other answers)",
+    ]
+
+
+@pytest.mark.parametrize(
+    "link, says",
+    [
+        (True, "none of the 2 devices on eth0 answers: check this PC's cable"),
+        (False, "this PC's eth0 has no link: check its cable"),
+    ],
+)
+def test_an_answer_on_another_nic_does_not_clear_the_cable_to_the_line(
+    line, link, says
+):
+    line["hn"].interfaces = [_eth(up=link), _eth("eth1", "198.51.100.100")]
+    line["replies"]["198.51.100.5"] = _ping("198.51.100.5", 10)
+    rep = _check(
+        [
+            Device(name="PLC-1", host="192.0.2.1"),
+            Device(name="PLC-2", host="192.0.2.2"),
+            Device(name="Server", host="198.51.100.5"),
+        ]
+    )
+    (look,) = rep.where_to_look
+    assert look.summary.startswith(says)
+
+
+def test_a_reply_from_this_pcs_own_network_says_nothing_about_the_gateway(line):
+    """The mask is too long: the other half of the line seems to be elsewhere."""
+    _with_default_gateway(line)
+    line["hn"].interfaces[0].addresses = [Address("192.0.2.100", 25)]
+    line["replies"]["192.0.2.39"] = _ping("192.0.2.39", 10)
+    rep = _check(
+        [
+            Device(name="PLC-1", host="192.0.2.39"),
+            Device(name="PLC-2", host="192.0.2.139"),
+        ]
+    )
+    assert _codes(rep, 0)["route"] == "route.on_link"
+    assert _codes(rep, 1)["route"] == "route.default_only"
 
 
 def test_a_routed_device_that_answers_keeps_its_route(line):

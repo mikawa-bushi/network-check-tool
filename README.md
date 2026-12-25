@@ -90,6 +90,14 @@ netdiag check -f 台帳.csv -o 点検結果.html   # 保存用レポート（.cs
 点検中は、見つかった問題をその場で画面に出します。応答しない機器の名前は約2秒で分かります。
 最後に、原因と次の確認をまとめた結果を表示します。
 
+複数の機器をまとめて点検すると、応答しない機器を応答する機器と比べて、
+**まず確認する場所**を結論のすぐ下に示します。
+
+```text
+✘ 結論: 異常 — 機器 6台中 3台に異常（PLC-1, HMI-1, ロボット-1）
+  → 3台が応答なし。共有するスイッチ・ケーブル・電源を確認（1ライン の全3台。ほか3台は応答）
+```
+
 台帳はExcelで「CSV（コンマ区切り）」保存したファイルがそのまま使えます（Shift_JIS / UTF-8 / UTF-16 対応）。
 例: [`examples/devices.csv`](https://github.com/mikawa-bushi/network-check-tool/blob/main/examples/devices.csv)
 
@@ -106,7 +114,7 @@ IoTゲートウェイ,192.168.3.50,modbus;opcua,共通,,
 | 名前 / 機器名 / name | 表示名 |
 | IPアドレス / ホスト / host | IPアドレス（推奨）またはホスト名。`192.168.3.39:502` の形も可 |
 | ポート / port | 確認するTCPポート。番号か名前を `;` 区切りで：`modbus`(502) `enip`(44818) `opcua`(4840) `s7`(102) `melsoft`(5007) `fins`(9600) `http` `https` `ssh` `telnet` `ftp` `vnc` `rdp` `smb` `mqtt` `iec104` `dnp3` |
-| グループ / ライン | まとめ表示用 |
+| グループ / ライン | ラインやスイッチの名前。問題の範囲を「1ライン の全3台」のように示すときに使う |
 | MACアドレス / mac | 書いておくと、別の機器が応答したとき（機器交換・IP重複）に検出 |
 | 遅延上限 / rtt_warn_ms、ロス上限 / loss_warn_pct | 機器ごとの判定しきい値 |
 | 備考 / note | メモ |
@@ -169,6 +177,7 @@ zip にまとめます。IPアドレス・MAC・PC名・ユーザー名・SSID�
 ```text
 ━━━ netdiag ネットワーク診断 ━━━  2026-10-21 14:03:12  PC: LINE1-ENG01
 ✘ 結論: 異常 — 機器 4台中 1台に異常（ロボット-1）
+  → ロボット-1 が応答なし。この機器の電源・ケーブル・ポートを確認（ほか3台は応答）
 
 ■ このPCのネットワーク
   ✔ [L2]     ネットワークアダプタ  イーサネット 192.168.3.100/24 (1 Gbps 全二重)
@@ -176,10 +185,10 @@ zip にまとめます。IPアドレス・MAC・PC名・ユーザー名・SSID�
 
 ■ 機器 4台
      名前             アドレス      応答   損失  95%上限  RTT中央/p95/最大(ms)  ポート           所見
-  ✔  PLC-1            192.168.3.39  10/10  0%    ≤28%     0.40/1.06/1.20        5007 開
+  ✔  PLC-1            192.168.3.39  10/10  0%    ≤27.8%   0.40/1.06/1.20        5007 開
   ✔  HMI-1            192.168.3.40  0/10   100%           —                     5900 開          ping無応答・ポート正常
   ✘  ロボット-1       192.168.3.41  0/10   100%           —                     —                ARP応答なし
-  ✔  IoTゲートウェイ  192.168.3.50  10/10  0%    ≤28%     0.35/0.56/0.61        502 開, 4840 開
+  ✔  IoTゲートウェイ  192.168.3.50  10/10  0%    ≤27.8%   0.35/0.56/0.61        502 開, 4840 開
 
 ■ 診断と次の確認
   ✘ ロボット-1 (192.168.3.41) — 192.168.3.41 の機器がネットワーク上に見つかりません（ARP応答なし）。  [確信度: 高]
@@ -199,6 +208,9 @@ zip にまとめます。IPアドレス・MAC・PC名・ユーザー名・SSID�
 
 - **下の層から順に**確認し、最も下で失敗した項目を「原因」、それより上で連動して失敗した項目を
   「結果」としてまとめます。機器ごとには **経路 → 応答（ping/ARP）→ ポート** の順です。
+- **機器どうしを比べて、まず確認する場所を示します。** 応答しない機器が1台ならその機器、何台かあるなら
+  それらが共有するスイッチ・ケーブル・電源です。このPCの1つのLANポートの先で何も応答しないときは、
+  このPCのケーブルとIP設定を示します。別のLANポートやWi-Fiの先にある機器とは比べません。
 - **PCと機器のサブネット不一致**（例: PCが 192.168.1.x、PLCが 192.168.3.x）は、ケーブルや機器の
   故障ではなく設定の問題としてはっきり示し、設定すべきアドレスの例を出します。
 - **ARP（同じLAN内で機器が必ず応答する仕組み）**で、「電源断・配線不良・IP誤り（ARP応答なし）」と
@@ -245,7 +257,8 @@ zip にまとめます。IPアドレス・MAC・PC名・ユーザー名・SSID�
   gateway, ARP) and **every device on the line** (subnet/route, ping statistics with a 95 % upper
   bound on loss, median/p95/max latency and jitter, fresh ARP evidence that separates "device off"
   from "device ignores ping", IP conflicts, and service ports: open / closed / silent), then names
-  the root cause and the next steps.
+  the root cause and the next steps. It compares the devices to say where to look first: at one
+  device, at what several silent devices share, at a router, or at this PC.
 - Device lists are plain CSV saved from Excel (Japanese or English headers, Shift_JIS/UTF-8/UTF-16),
   YAML, JSON or TOML; ports can be numbers or protocol names (`modbus`, `enip`, `opcua`, `s7` …).
 - Works offline and unprivileged on Linux and macOS. On Windows, use 0.5.0

@@ -276,7 +276,7 @@ class RouteProbe(Probe):
         if dec.gateway:
             # The route to the internet, not one to this device. A routed
             # device answers through it and a device in another subnet on this
-            # line does not; the device runner settles which (reconcile_device).
+            # line does not; the device runner settles which (settle_routes).
             default_only = _default_route_only(hn, ip)
             return CheckResult.ok(
                 self.name,
@@ -530,7 +530,8 @@ class ReachProbe(Probe):
 
         problems: List[str] = []
         loss_limit = t.get("loss_warn_pct")
-        if st.lost and (loss_limit is None or st.loss_pct > float(loss_limit)):
+        lossy = st.lost and (loss_limit is None or st.loss_pct > float(loss_limit))
+        if lossy:
             problems.append(
                 tr(
                     "パケットロスあり（断続的な通信断）",
@@ -556,7 +557,7 @@ class ReachProbe(Probe):
                 f"{'; '.join(problems)} — {ping_summary(st)}{mac_txt}",
                 metrics=metrics,
                 detail=detail,
-                code="reach.loss" if st.lost else "reach.latency",
+                code="reach.loss" if lossy else "reach.latency",
             )
         return CheckResult.ok(
             self.name,
