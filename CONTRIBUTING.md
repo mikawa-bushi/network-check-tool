@@ -3,7 +3,7 @@
 Thanks for helping! This project ships one tool, **`netdiag`**: network checks
 for production engineers, covering this PC plus every device on the line (route,
 ping statistics, ARP presence, service ports), diagnosed down to a root cause and
-next steps. Standard library + `click` only.
+next steps. Standard library only.
 
 Please read the [Code of Conduct](CODE_OF_CONDUCT.md) first.
 
@@ -37,7 +37,7 @@ netdiag/
 ├── runner.py    one complete check: this PC + all devices
 ├── inventory.py device lists (Excel CSV / YAML / JSON / TOML)
 ├── report/      text / JSON / HTML / CSV renderers
-├── cli/         click commands (one module per command group)
+├── cli/         commands (one module per command group) and their option parser
 └── i18n.py      Japanese / English text
 ```
 

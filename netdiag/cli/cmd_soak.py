@@ -10,25 +10,24 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional
 
-import click
-
 from ..core import ExitCode, InputError
-from ..i18n import tr
+from ..i18n import Text, tr
 from ._app import (
-    H,
     cli,
     color_wanted,
+    echo,
     format_from_path,
     output_path,
     save_report,
     write_output,
 )
+from ._parser import BadParameter, Choice, File, IntRange, UsageError, argument, option
 from .cmd_check import _collect_devices
 
 
-def _seconds(ctx: click.Context, param: click.Parameter, value: float) -> float:
+def _seconds(value: float) -> float:
     if not (math.isfinite(value) and value > 0):
-        raise click.BadParameter(
+        raise BadParameter(
             tr(
                 f"0より大きい秒数を指定してください（{value} は使えません）",
                 f"give a number of seconds above 0 (not {value})",
@@ -87,86 +86,86 @@ def _ctrl_c_once() -> Iterator[List[bool]]:
 
 
 @cli.command()
-@click.argument("targets", nargs=-1, metavar="[TARGET]...")
-@click.option(
+@argument("targets", nargs=-1, metavar="[TARGET]...")
+@option(
     "-f",
     "--file",
     "device_files",
-    type=click.Path(exists=True, dir_okay=False),
+    type=File(exists=True),
     multiple=True,
-    help=H("機器台帳（CSV・YAML・JSON・TOML）", "Device list (CSV/YAML/JSON/TOML)."),
+    help=Text("機器台帳（CSV・YAML・JSON・TOML）", "Device list (CSV/YAML/JSON/TOML)."),
 )
-@click.option(
+@option(
     "--duration",
     default="10m",
     show_default=True,
-    help=H(
+    help=Text(
         "測定時間（例: 600, 30m, 2h, 1h30m）。Ctrl-C でいつでも終了してレポートを表示",
         "How long to measure (600, 30m, 2h, 1h30m). Ctrl-C stops early and still reports.",
     ),
 )
-@click.option(
+@option(
     "--interval",
     type=float,
     default=0.2,
     show_default=True,
     callback=_seconds,
-    help=H("1台あたりのping間隔[秒]", "Seconds between pings to each device."),
+    help=Text("1台あたりのping間隔[秒]", "Seconds between pings to each device."),
 )
-@click.option(
+@option(
     "--timeout",
     "ping_timeout",
     type=float,
     default=1.0,
     show_default=True,
     callback=_seconds,
-    help=H("1回の応答待ち[秒]", "Seconds to wait for each reply."),
+    help=Text("1回の応答待ち[秒]", "Seconds to wait for each reply."),
 )
-@click.option(
+@option(
     "--min-lost",
-    type=click.IntRange(min=1),
+    type=IntRange(min=1),
     default=2,
     show_default=True,
-    help=H(
+    help=Text(
         "何回連続で失われたら「断」とするか", "Consecutive losses that count as a drop."
     ),
 )
-@click.option(
+@option(
     "--bucket",
     type=float,
     default=60.0,
     show_default=True,
     callback=_seconds,
-    help=H(
+    help=Text(
         "集計の単位[秒]（表・グラフの1マス）",
         "Seconds per summary cell (table/heatmap).",
     ),
 )
-@click.option(
+@option(
     "--format",
     "fmt",
-    type=click.Choice(["text", "json", "html", "csv"]),
+    type=Choice(["text", "json", "html", "csv"]),
     default=None,
-    help=H(
+    help=Text(
         "出力形式（-o の拡張子からも判定）",
         "Output format (also inferred from -o's extension).",
     ),
 )
-@click.option(
+@option(
     "-o",
     "--output",
-    type=click.Path(dir_okay=False),
-    help=H(
+    type=File(),
+    help=Text(
         "レポートの保存先。.csv は測定中も --bucket の間隔ごとに追記されます",
         "Write the report here; a .csv is appended every --bucket seconds while measuring.",
     ),
 )
-@click.option(
-    "--quiet", is_flag=True, help=H("途中経過を表示しない", "No live progress lines.")
+@option(
+    "--quiet",
+    is_flag=True,
+    help=Text("途中経過を表示しない", "No live progress lines."),
 )
-@click.option(
-    "--no-color", is_flag=True, help=H("色を付けない", "Disable ANSI colour.")
-)
+@option("--no-color", is_flag=True, help=Text("色を付けない", "Disable ANSI colour."))
 def soak(
     targets,
     device_files,
@@ -206,16 +205,16 @@ def soak(
     except ValueError:
         seconds = 0.0
     if not seconds > 0:
-        raise click.BadParameter(
+        raise BadParameter(
             tr(
                 f"測定時間 {duration!r} は使えません（例: 600, 10m, 2h, 1h30m）",
                 f"cannot use {duration!r} as a duration (examples: 600, 10m, 2h, 1h30m)",
             ),
-            param_hint="'--duration'",
+            hint="'--duration'",
         )
     devices = _collect_devices(targets, device_files, ())
     if not devices:
-        raise click.UsageError(
+        raise UsageError(
             tr(
                 "測定する機器を指定してください（例: netdiag soak 192.168.3.39 または -f 台帳.csv）",
                 "give devices to measure (e.g. netdiag soak 192.168.3.39 or -f devices.csv)",
@@ -235,7 +234,7 @@ def soak(
 
     def say(line: str) -> None:
         if not quiet:
-            click.echo(line, err=True)
+            echo(line, err=True)
 
     def append_csv(closed) -> None:
         nonlocal progressive
@@ -243,7 +242,7 @@ def soak(
             with open(progressive, "a", encoding="utf-8", newline="") as fh:
                 fh.writelines(csv_rows(track, buckets) for track, buckets in closed)
         except OSError as e:
-            click.echo(
+            echo(
                 tr(
                     f"注意: {progressive} に追記できません（{e.strerror or e}）。Excel などで開いていませんか。測定は続け、終了時にもう一度保存します",
                     f"Warning: cannot append to {progressive} ({e.strerror or e}); is it open in Excel? Measuring continues and the file is saved again at the end",
@@ -380,7 +379,7 @@ def _deliver(text: str, output: Optional[str], fmt: str) -> Optional[ExitCode]:
     try:
         save_report(text, str(spare), fmt)
     except OSError:
-        click.echo(
+        echo(
             tr(
                 f"エラー: レポートを {output} に保存できませんでした（{reason}）。内容をここに表示します。",
                 f"Error: could not save the report to {output} ({reason}); here it is instead.",
@@ -389,7 +388,7 @@ def _deliver(text: str, output: Optional[str], fmt: str) -> Optional[ExitCode]:
         )
         write_output(text, None, fmt)
         return ExitCode.USAGE
-    click.echo(
+    echo(
         tr(
             f"エラー: レポートを {output} に保存できませんでした（{reason}）。代わりに {spare} に保存しました。",
             f"Error: could not save the report to {output} ({reason}); saved it to {spare} instead.",

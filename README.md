@@ -21,7 +21,7 @@ netdiag check -f 台帳.csv          # このPC + 台帳の全機器を点検
 - **網羅的** — LANリンク品質（速度・全二重/半二重・CRCエラー）、IP設定の矛盾、ゲートウェイ、ARP、
   機器ごとの経路・応答・ARP・サービスポート、ネットワーク上の機器発見、数時間の瞬断記録まで1つのコマンドで。
 
-コマンドは `netdiag` ひとつで、標準ライブラリと click だけで動きます。
+コマンドは `netdiag` ひとつで、Python の標準ライブラリだけで動きます。
 
 > 定期pingのWebダッシュボード `network-checker` は削除しました。最後に含んでいた版は 0.5.0 です
 > （`pip install "network-check-tool==0.5.0"`）。
@@ -231,7 +231,7 @@ zip にまとめます。IPアドレス・MAC・PC名・ユーザー名・SSID�
   YAML, JSON or TOML; ports can be numbers or protocol names (`modbus`, `enip`, `opcua`, `s7` …).
 - Works offline and unprivileged on Linux and macOS. On Windows, use 0.5.0
   (`pip install "network-check-tool==0.5.0"`);
-  `netdiag` needs only the standard library and `click`. Closed networks are the default — add
+  `netdiag` needs only the Python standard library. Closed networks are the default — add
   `--internet` to also check external reachability and DNS. Output in Japanese by default;
   `--lang en` or `NETDIAG_LANG=en` for English. Reports: text, JSON, self-contained HTML, CSV.
 - `netdiag soak` watches devices for hours and turns "it drops sometimes" into a timeline: when,

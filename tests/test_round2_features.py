@@ -2,10 +2,6 @@
 
 import json
 
-from click.testing import CliRunner
-
-from netdiag.cli import cli
-
 
 def test_snapshot_diff_to_dict_only_changed_sources():
     from netdiag.snapshot.diff import diff_snapshots
@@ -40,7 +36,7 @@ def diff_snapshots_noop(snapshot):
     return diff_snapshots(snapshot, dict(snapshot)).to_dict()
 
 
-def test_snapshot_diff_cli_json(monkeypatch):
+def test_snapshot_diff_cli_json(monkeypatch, run_cli):
     import netdiag.snapshot as snapmod
 
     monkeypatch.setattr(
@@ -53,7 +49,7 @@ def test_snapshot_diff_cli_json(monkeypatch):
         "capture",
         lambda: {"captured_at_iso": "t1", "sources": {"routes": "b\n"}},
     )
-    result = CliRunner().invoke(cli, ["snapshot", "diff", "x", "--format", "json"])
+    result = run_cli(["snapshot", "diff", "x", "--format", "json"])
     assert result.exit_code == 2  # changed -> exit 2 (mirrors text)
     obj = json.loads(result.output)
     assert obj["any_change"] is True

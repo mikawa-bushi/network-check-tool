@@ -4,7 +4,7 @@
 answers *"is it reachable?"*, netdiag answers **"what is broken, why, and what
 should I check next?"** — for this PC and for every device on the line (PLCs,
 HMIs, robot controllers, sensors, gateways). It runs offline, unprivileged, on
-Linux and macOS, with the standard library and `click` only. From 0.6.0 it does
+Linux and macOS, with the Python standard library only. From 0.6.0 it does
 not run on Windows: it prints one sentence and exits 4. On Windows, use 0.5.0
 (`pip install "network-check-tool==0.5.0"`).
 
@@ -359,6 +359,6 @@ netdiag/
 ├── oui.py         MAC vendor lookup from an OUI database already on the system
 ├── report/        text / JSON / HTML / CSV
 ├── i18n.py        ja / en
-├── cli/           click commands (check, scan, ping, soak, collect, explain, scenario, snapshot, peer)
+├── cli/           commands (check, scan, ping, soak, collect, explain, scenario, snapshot, peer)
 ├── snapshot/ peer/ scenario/ plugins.py
 ```

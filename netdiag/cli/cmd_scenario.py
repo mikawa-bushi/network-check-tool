@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import sys
 
-import click
-
+from ..i18n import Text
 from ._app import (
     DEFAULT_CONFIG,
-    H,
     Progress,
     cli,
     format_from_path,
@@ -16,36 +14,33 @@ from ._app import (
     output_path,
     write_check_report,
 )
+from ._parser import Choice, File, argument, option
 
 
 @cli.command()
-@click.argument("path", type=click.Path(exists=True, dir_okay=False))
-@click.option(
-    "--format", "fmt", type=click.Choice(["text", "json", "html", "csv"]), default=None
-)
-@click.option(
+@argument("path", type=File(exists=True))
+@option("--format", "fmt", type=Choice(["text", "json", "html", "csv"]), default=None)
+@option(
     "-o",
     "--output",
-    type=click.Path(dir_okay=False),
-    help=H("レポートをファイルに保存", "Write the report to a file."),
+    type=File(),
+    help=Text("レポートをファイルに保存", "Write the report to a file."),
 )
-@click.option(
+@option(
     "--all",
     "show_all",
     is_flag=True,
-    help=H("対象外の項目も表示", "Also show not-applicable checks."),
+    help=Text("対象外の項目も表示", "Also show not-applicable checks."),
 )
-@click.option(
+@option(
     "--reasoning",
     is_flag=True,
-    help=H(
+    help=Text(
         "診断エンジンの推論過程を表示",
         "Show the engine's step-by-step reasoning in the report.",
     ),
 )
-@click.option(
-    "--no-color", is_flag=True, help=H("色を付けない", "Disable ANSI colour.")
-)
+@option("--no-color", is_flag=True, help=Text("色を付けない", "Disable ANSI colour."))
 def scenario(path, fmt, output, show_all, reasoning, no_color):
     """シナリオファイル（YAML/JSON/TOML）どおりに診断 / Run a declarative diagnosis scenario.
 

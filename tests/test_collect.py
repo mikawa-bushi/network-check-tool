@@ -3,11 +3,8 @@
 import json
 import zipfile
 
-from click.testing import CliRunner
-
 from netdiag import collect as collect_mod
 from netdiag import netinfo
-from netdiag.cli import cli
 from netdiag.collect import Captured, Masker, plan, run_collect
 from netdiag.netinfo.model import KIND_ETHERNET, Address, HostNetwork, Interface, Route
 
@@ -165,12 +162,12 @@ def test_no_mask_keeps_values(monkeypatch, tmp_path):
     assert z.read("netdiag-collect/commands/ip_neigh.txt.out") == b"192.168.3.39"
 
 
-def test_collect_command(monkeypatch, tmp_path):
+def test_collect_command(monkeypatch, tmp_path, run_cli):
     _fake_env(monkeypatch)
     monkeypatch.setattr(
         collect_mod, "run_raw", lambda cmd: Captured(cmd.name, cmd.args, 0, b"x")
     )
     out = tmp_path / "field.zip"
-    res = CliRunner().invoke(cli, ["collect", "-o", str(out), "--no-ping"])
+    res = run_cli(["collect", "-o", str(out), "--no-ping"])
     assert res.exit_code == 0, res.output
     assert out.exists() and "masked" in res.output

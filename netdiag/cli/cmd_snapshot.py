@@ -5,11 +5,10 @@ from __future__ import annotations
 import json
 import sys
 
-import click
-
 from ..core import ExitCode, InputError
 from ..i18n import tr
-from ._app import cli
+from ._app import cli, echo
+from ._parser import Choice, argument, option
 
 
 @cli.group()
@@ -18,7 +17,7 @@ def snapshot():
 
 
 @snapshot.command("save")
-@click.argument("name", default="default")
+@argument("name", default="default")
 def snapshot_save(name):
     """現在のネットワーク設定を保存（正常なときに）/ Save the current configuration.
 
@@ -29,9 +28,9 @@ def snapshot_save(name):
     try:
         path = snap.save(name)
     except snap.NothingCaptured as e:
-        click.echo(str(e), err=True)
+        echo(str(e), err=True)
         sys.exit(ExitCode.INCOMPLETE)
-    click.echo(
+    echo(
         tr(
             f"スナップショット '{name}' を保存: {path}",
             f"snapshot '{name}' saved to {path}",
@@ -45,7 +44,7 @@ def snapshot_list():
     from .. import snapshot as snap
 
     names = snap.list_snapshots()
-    click.echo(
+    echo(
         "\n".join(names)
         if names
         else tr("（保存されたスナップショットはありません）", "(no snapshots saved)")
@@ -59,8 +58,8 @@ def _exit_code(d) -> ExitCode:
 
 
 @snapshot.command("diff")
-@click.argument("name", default="default")
-@click.option("--format", "fmt", type=click.Choice(["text", "json"]), default="text")
+@argument("name", default="default")
+@option("--format", "fmt", type=Choice(["text", "json"]), default="text")
 def snapshot_diff(name, fmt):
     """保存時と現在の設定の差分 / Diff against now.
 
@@ -82,32 +81,32 @@ def snapshot_diff(name, fmt):
     d = snap.diff_snapshots(baseline, current)
 
     if fmt == "json":
-        click.echo(json.dumps(d.to_dict(), ensure_ascii=False, indent=2))
+        echo(json.dumps(d.to_dict(), ensure_ascii=False, indent=2))
         sys.exit(_exit_code(d))
 
     if d.any_change:
-        click.echo(
+        echo(
             tr(
                 f"'{name}'（{d.baseline_time} 保存）からの変化:\n",
                 f"changes since '{name}' (saved {d.baseline_time}):\n",
             )
         )
         for sd in d.changed:
-            click.echo(f"■ {sd.label} — {sd.why}")
+            echo(f"■ {sd.label} — {sd.why}")
             for line in sd.removed:
-                click.echo(f"    - {line}")
+                echo(f"    - {line}")
             for line in sd.added:
-                click.echo(f"    + {line}")
-            click.echo("")
+                echo(f"    + {line}")
+            echo("")
     else:
-        click.echo(
+        echo(
             tr(
                 f"'{name}'（{d.baseline_time} 保存）から設定の変化はありません。",
                 f"no configuration changes since '{name}' (saved {d.baseline_time}).",
             )
         )
     for n in d.not_compared:
-        click.echo(
+        echo(
             tr(
                 f"? {n.label}: 比較できませんでした（{n.reason}）",
                 f"? {n.label}: not compared ({n.reason})",

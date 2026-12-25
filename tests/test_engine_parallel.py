@@ -10,7 +10,6 @@ import time
 
 import pytest
 
-from netdiag.cli import cli
 from netdiag.core import CheckResult, Probe, Status
 from netdiag.core.probe import _REGISTRY
 from netdiag.diagnosis import Engine
@@ -201,9 +200,7 @@ def test_jobs_zero_or_negative_behaves_serially(isolated_registry):
 # ------------------------------------------------------------------------- CLI
 
 
-def test_check_cli_exposes_jobs_option():
-    from click.testing import CliRunner
-
-    result = CliRunner().invoke(cli, ["check", "--help"])
+def test_check_cli_exposes_jobs_option(run_cli):
+    result = run_cli(["check", "--help"])
     assert result.exit_code == 0
     assert "--jobs" in result.output
