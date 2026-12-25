@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import os
 import re
+import threading
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -89,6 +90,16 @@ def _load() -> Dict[str, str]:
         return {}
 
 
+_loading = threading.Lock()
+
+
+def _table() -> Dict[str, str]:
+    """The table, read once. With the cache alone, every thread that asks before
+    it is filled reads the whole file (some 6 MB) itself."""
+    with _loading:
+        return _load()
+
+
 # Blocks the IEEE sells in smaller parts (MA-M, MA-S): the table names the
 # registry, not the maker, so the honest answer is "unknown".
 _REGISTRY_BLOCK = "ieee registration authority"
@@ -99,7 +110,7 @@ def lookup(mac: Optional[str]) -> Optional[str]:
     normal = normalize_mac(mac.replace(".", "") if mac else None)
     if mac_is_null(normal):  # loopback's 00:00:00:00:00:00 is not Xerox's
         return None
-    vendor = _load().get(normal.replace(":", "")[:6])
+    vendor = _table().get(normal.replace(":", "")[:6])
     if vendor and vendor.lower() == _REGISTRY_BLOCK:
         return None
     return vendor
