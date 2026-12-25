@@ -136,7 +136,23 @@ netdiag soak 192.168.3.39 --duration 8h --format csv -o log.csv
 「その機器群が共有するスイッチ・配線」、1台だけなら「その機器・ケーブル」と切り分けます。
 PCのNICエラーの増加（Linux ではリンク断の回数も）を同じ時間軸に並べて表示します。
 HTMLレポートでは機器×時間のヒートマップで、途切れた時刻がひと目で分かります。
-監視中は途切れた／戻った瞬間を画面に表示し、Ctrl+C で止めてもそこまでの結果を保存します。
+Ctrl+C で止めても、そこまでの結果を保存します。
+
+監視中は、全機器のいまの状態を画面に出し続けます。機器が切れると約2秒で「断」と表示し、
+それから約1秒以内に、まず確認する場所を示します。
+
+```text
+14:03:21 ✘ PLC-1 (192.168.3.39) 通信断 開始
+14:03:21 ✘ HMI-1 (192.168.3.40) 通信断 開始
+14:03:21 → 2台が同時に断。共有するスイッチ・ケーブル・電源を確認（1ライン: PLC-1, HMI-1）
+測定中 12分38秒 / 2時間00分  4台中 2台が応答・2台が応答なし
+✘ 2台が同時に断。共有するスイッチ・ケーブル・電源を確認（1ライン: PLC-1, HMI-1）
+   名前             アドレス      いま      ロス  断
+✘  PLC-1            192.168.3.39  断 5.2秒  0.5%  1回（最後 14:03:21）
+✘  HMI-1            192.168.3.40  断 5.2秒  0.5%  1回（最後 14:03:21）
+✔  ロボット-1       192.168.3.41  0.41ms    0%    —
+✔  IoTゲートウェイ  192.168.3.50  0.38ms    0%    —
+```
 
 ### 6. 不具合を報告する（生データの収集）
 
@@ -239,7 +255,8 @@ zip にまとめます。IPアドレス・MAC・PC名・ユーザー名・SSID�
   `--lang en` or `NETDIAG_LANG=en` for English. Reports: text, JSON, self-contained HTML, CSV.
 - `netdiag soak` watches devices for hours and turns "it drops sometimes" into a timeline: when,
   for how long, and whether all devices, some or one dropped together — next to this PC's NIC
-  errors (and link drops on Linux) (HTML heatmap, CSV, JSON).
+  errors (and link drops on Linux) (HTML heatmap, CSV, JSON). While it runs, the terminal shows
+  the state of every device, and what to check first within seconds of a drop.
 - `netdiag collect` zips the raw output of every OS command netdiag relies on, with IPs, MACs,
   host/user names, SSIDs and domains masked, for bug reports.
 - `netdiag scan` discovers devices on a subnet (ICMP + ARP only).

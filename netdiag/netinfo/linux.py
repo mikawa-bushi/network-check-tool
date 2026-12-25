@@ -37,6 +37,7 @@ from .model import (
     Address,
     HostNetwork,
     Interface,
+    Link,
     LinkStats,
     Neighbor,
     Route,
@@ -595,4 +596,17 @@ def link_stats() -> Dict[str, LinkStats]:
         st = read_link_stats(d.name)
         if st is not None:
             out[d.name] = st
+    return out
+
+
+def links() -> Dict[str, Link]:
+    out: Dict[str, Link] = {}
+    if not SYS_NET.is_dir():
+        return out
+    for d in SYS_NET.iterdir():
+        drops = _read_int(d / "carrier_down_count")
+        if drops is None:  # Linux before 4.16 counts both ways together
+            drops = ((_read_int(d / "carrier_changes") or 0) + 1) // 2
+        # An interface that is switched off has no readable carrier, and no link.
+        out[d.name] = Link(_read_int(d / "carrier") == 1, drops)
     return out

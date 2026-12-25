@@ -24,6 +24,7 @@ from .model import (
     Address,
     HostNetwork,
     Interface,
+    Link,
     LinkStats,
     Neighbor,
     Route,
@@ -251,3 +252,7 @@ def neighbor(ip: str) -> Optional[Neighbor]:
 
 def link_stats() -> Dict[str, LinkStats]:
     return parse_netstat_ibn(run(["netstat", "-ibn"], timeout=8).stdout)
+
+
+def links() -> Dict[str, Link]:
+    return {}  # only ifconfig knows, and it is too slow to run every second

@@ -49,8 +49,8 @@ introduction (in Japanese) see the [README](../README.md).
   then a `route → reach → ports` diagnosis per device (in parallel). A final look
   at the NIC error counters shows which grew during the measurement.
 - **`report/`** renders conclusion-first; all human text is Japanese or English
-  (`i18n.py`), machine output stays English. `live.py` writes what `check`
-  shows on the terminal while it measures.
+  (`i18n.py`), machine output stays English. `live.py` writes what `check` and
+  `soak` show on the terminal while they measure.
 
 ## Checks
 
@@ -178,19 +178,30 @@ with bounded memory, so it can run for a shift:
   and a measurement that stopped before the planned end, with the reason
   (`soak.stopped_early`), make the result *not measured* (exit 3) unless an
   outage already gives 1. The heatmap draws such time grey.
-- **This PC**: NIC error counters that grew, and on Linux link drops
-  (`carrier_changes`), are put on the same timeline (per `--bucket`). On
-  macOS a drop of the PC's own link shows up as an *all devices* incident,
-  which already points at this PC's side.
+- **This PC**: NIC error counters that grew (per `--bucket`), and on Linux
+  link drops, are put on the same timeline. Linux counts the drops itself, and
+  the count is read every second, so a short one is not missed. A USB adapter
+  that is pulled out has dropped its link too. On macOS a drop of the PC's own
+  link shows up as an *all devices* incident, which already points at this PC's
+  side.
 - **Time**: the run is timed on a steady clock that keeps counting while the
   PC sleeps (CLOCK_BOOTTIME on Linux, CLOCK_MONOTONIC on macOS), so a clock
   change (NTP) neither ends nor stretches it, and time asleep is time not
   measured. Times shown
   follow the PC clock at the start; the report notes a clock change. A run
   over midnight shows dates.
-- **Live**: outage start/end lines on stderr as they happen; one line per
-  completed cell (`--bucket`), labelled with the cell's start. Ctrl-C stops,
-  says so, and still writes the report; a second Ctrl-C does not lose it.
+- **Live**: the bottom of the terminal shows every device as it is now: its
+  latest RTT, or how long it has been down, with its loss and drops so far.
+  With the default settings a drop shows about 2 s after it starts. Within
+  another second, once it is clear which other devices dropped with it, a line
+  says what to check first, by the same rules as the report. On a screen too
+  small for every device, the ones with a problem come first. Outage starts and
+  ends, what to check, this PC's link drops and NIC errors, and cells
+  (`--bucket`) with losses are also lines on stderr that stay. Without a
+  terminal, in the background (`&`) and with `-v` there are only these lines,
+  and every completed cell gets one, labelled with the cell's start. `--quiet`
+  turns all of this off. Ctrl-C stops, says so, and still writes the report; a
+  second Ctrl-C does not lose it.
 - **Output**: text, JSON (`kind: "soak"`), CSV (one row per device and cell,
   written progressively with `-o x.csv` so a crash keeps the data) and a
   self-contained HTML heatmap (device × time). If the CSV cannot be appended

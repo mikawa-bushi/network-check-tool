@@ -23,6 +23,7 @@ from .model import (
     Address,
     HostNetwork,
     Interface,
+    Link,
     LinkStats,
     Neighbor,
     Route,
@@ -35,6 +36,7 @@ __all__ = [
     "Address",
     "HostNetwork",
     "Interface",
+    "Link",
     "LinkStats",
     "Neighbor",
     "Route",
@@ -50,6 +52,7 @@ __all__ = [
     "neighbors",
     "neighbor",
     "link_stats",
+    "links",
     "source_ip_for",
     "normalize_mac",
 ]
@@ -113,6 +116,14 @@ def link_stats() -> Dict[str, LinkStats]:
     """Current per-interface counters (cheap; used for before/after deltas)."""
     try:
         return _backend().link_stats()
+    except Exception:
+        return {}
+
+
+def links() -> Dict[str, Link]:
+    """The link of every interface right now (cheap); empty where it is not known."""
+    try:
+        return _backend().links()
     except Exception:
         return {}
 
