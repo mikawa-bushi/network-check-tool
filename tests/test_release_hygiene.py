@@ -6,13 +6,11 @@ import zipfile
 from pathlib import Path
 
 import tomllib
-from click.testing import CliRunner
 
 import netdiag
 from netdiag import collect as collect_mod
 from netdiag import netinfo
 from netdiag import runner as runner_mod
-from netdiag.cli import cli
 from netdiag.collect import Captured, run_collect
 from netdiag.diagnosis import Diagnosis
 from netdiag.inventory import Device
@@ -52,8 +50,8 @@ def test_package_version_is_the_pyproject_version():
     )
 
 
-def test_version_option_prints_the_package_version():
-    result = CliRunner().invoke(cli, ["--version"])
+def test_version_option_prints_the_package_version(run_cli):
+    result = run_cli(["--version"])
     assert result.output.strip() == f"netdiag, version {_package_version()}"
 
 

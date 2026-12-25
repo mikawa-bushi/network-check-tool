@@ -249,16 +249,8 @@ def test_help_in_english_on_a_japanese_pc_is_the_commands_own(command, own, othe
         encoding="utf-8",
         check=True,
     ).stdout
-    text = " ".join(out.split())  # click wraps help at 80 columns
+    text = " ".join(out.split())  # help is wrapped at 80 columns
     assert own in text and other not in text
-
-
-def test_one_text_cannot_have_two_translations():
-    from netdiag.cli._app import H
-
-    H("同じ日本語の説明", "One English text.")
-    with pytest.raises(ValueError):
-        H("同じ日本語の説明", "Another English text.")
 
 
 def test_usage_error_after_lang_is_in_that_language(run, monkeypatch):

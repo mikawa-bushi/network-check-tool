@@ -14,8 +14,20 @@ All notable changes to the `netdiag` package are documented in this file.
   the system `ping` command measures. `soak --help` says the `-o` CSV is
   appended every `--bucket` seconds, not every minute.
 
+### Changed
+
+- netdiag reads its command line with the standard library. It used click.
+  The options, help pages, usage errors and exit codes are the same as in
+  0.6.0. `netdiag.cli.cli` and the commands in it are no longer click
+  objects. To run netdiag from Python, call `netdiag.cli.main([...])`.
+
 ### Removed
 
+- Shell completion through the `_NETDIAG_COMPLETE` environment variable.
+  click provided it, and the netdiag documentation never mentioned it. With
+  that variable set, netdiag now prints nothing and exits 0. Delete a line
+  such as `eval "$(_NETDIAG_COMPLETE=bash_source netdiag)"` from your shell
+  startup file.
 - The `interface.duplicate_ip`, `ipconfig.duplicate_ip` and
   `ipconfig.tentative` results. They read conflict flags on IPv4 addresses.
   Only the Windows version got such flags. Linux reports them for IPv6 only,

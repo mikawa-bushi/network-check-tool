@@ -5,7 +5,7 @@ device on the line (PLCs, HMIs, robot controllers: route, ping statistics, ARP
 presence, service ports), then a dependency-graph engine separates the *root
 cause* from its *consequences* and says what to check next — in Japanese or
 English. Runs fully offline, as an unprivileged user, on Linux and macOS,
-on the standard library alone (``click`` is the only hard dependency).
+on the standard library alone.
 """
 
 import logging

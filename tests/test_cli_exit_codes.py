@@ -21,13 +21,13 @@ def _raise(exc):
     return run_check
 
 
-def test_click_usage_error_exits_4(monkeypatch, capsys):
+def test_usage_error_exits_4(monkeypatch, capsys):
     assert _run_main(monkeypatch, ["check", "--no-such-option"]) == 4
     err = capsys.readouterr().err
     assert "No such option" in err and "--no-such-option" in err
 
 
-def test_click_usage_error_has_a_japanese_headline(monkeypatch, capsys):
+def test_usage_error_has_a_japanese_headline(monkeypatch, capsys):
     assert _run_main(monkeypatch, ["--lang", "ja", "check", "--count", "abc"]) == 4
     err = capsys.readouterr().err.splitlines()
     assert err[0].startswith("指定に誤りがあります")

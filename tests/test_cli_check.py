@@ -8,10 +8,8 @@ language and the closed-network default.
 import json
 
 import pytest
-from click.testing import CliRunner
 
 import netdiag.runner as runner_mod
-from netdiag.cli import cli
 from netdiag.core import CheckResult, Status
 from netdiag.diagnosis import Diagnosis, Hypothesis
 from netdiag.measure import PingStats
@@ -71,13 +69,11 @@ def _patch_run(monkeypatch, status=Status.OK):
     return seen
 
 
-def test_check_collects_targets_files_and_ports(monkeypatch, tmp_path):
+def test_check_collects_targets_files_and_ports(monkeypatch, tmp_path, run_cli):
     seen = _patch_run(monkeypatch)
     lst = tmp_path / "line.csv"
     lst.write_text("name,ip,ports\nPLC,192.168.3.39,502\n", encoding="utf-8")
-    res = CliRunner().invoke(
-        cli, ["check", "-f", str(lst), "HMI=192.168.3.40:5900", "-p", "opcua"]
-    )
+    res = run_cli(["check", "-f", str(lst), "HMI=192.168.3.40:5900", "-p", "opcua"])
     assert res.exit_code == 0, res.output
     devs = seen["devices"]
     assert [(d.name, d.host, d.ports) for d in devs] == [
@@ -88,51 +84,51 @@ def test_check_collects_targets_files_and_ports(monkeypatch, tmp_path):
     assert seen["config"]["internet"] is False
 
 
-def test_check_internet_flags(monkeypatch):
+def test_check_internet_flags(monkeypatch, run_cli):
     seen = _patch_run(monkeypatch)
-    CliRunner().invoke(cli, ["check", "--internet"])
+    run_cli(["check", "--internet"])
     assert seen["config"]["internet"] is True
-    CliRunner().invoke(cli, ["check", "--external-ip", "10.0.0.1"])
+    run_cli(["check", "--external-ip", "10.0.0.1"])
     assert (
         seen["config"]["internet"] is True
         and seen["config"]["external_ip"] == "10.0.0.1"
     )
 
 
-def test_check_duration_sets_count(monkeypatch):
+def test_check_duration_sets_count(monkeypatch, run_cli):
     seen = _patch_run(monkeypatch)
-    CliRunner().invoke(cli, ["check", "--duration", "60", "--interval", "0.5"])
+    run_cli(["check", "--duration", "60", "--interval", "0.5"])
     assert seen["config"]["count"] == 120
 
 
-def test_duration_uses_the_system_ping_cadence(monkeypatch):
+def test_duration_uses_the_system_ping_cadence(monkeypatch, run_cli):
     import netdiag.measure as measure
 
     seen = _patch_run(monkeypatch)
     monkeypatch.setattr(measure, "precise_ping_available", lambda: False)
-    CliRunner().invoke(cli, ["check", "--duration", "60", "--interval", "0.1"])
+    run_cli(["check", "--duration", "60", "--interval", "0.1"])
     assert seen["config"]["count"] == 300  # unprivileged ping keeps 0.2 s, not 600
 
 
-def test_check_exit_code_and_bad_device_list(monkeypatch, tmp_path):
+def test_check_exit_code_and_bad_device_list(monkeypatch, tmp_path, run_cli):
     _patch_run(monkeypatch, status=Status.FAIL)
-    assert CliRunner().invoke(cli, ["check", "192.168.3.39"]).exit_code == 1
+    assert run_cli(["check", "192.168.3.39"]).exit_code == 1
     bad = tmp_path / "bad.csv"
     bad.write_text("name,host,ports\nA,10.0.0.1,nonsense\n", encoding="utf-8")
-    res = CliRunner().invoke(cli, ["check", "-f", str(bad)])
-    assert res.exit_code == 2 and "line 2" in res.output
+    res = run_cli(["check", "-f", str(bad)])
+    assert res.exit_code == 4 and "line 2" in res.output
 
 
-def test_check_output_file_format_from_extension(monkeypatch, tmp_path):
+def test_check_output_file_format_from_extension(monkeypatch, tmp_path, run_cli):
     _patch_run(monkeypatch)
     html_path = tmp_path / "report.html"
-    res = CliRunner().invoke(cli, ["check", "192.168.3.39", "-o", str(html_path)])
+    res = run_cli(["check", "192.168.3.39", "-o", str(html_path)])
     assert res.exit_code == 0, res.output
     assert html_path.read_text(encoding="utf-8").startswith("<!doctype html>")
     csv_path = tmp_path / "report.csv"
-    CliRunner().invoke(cli, ["check", "192.168.3.39", "-o", str(csv_path)])
+    run_cli(["check", "192.168.3.39", "-o", str(csv_path)])
     assert csv_path.read_bytes().startswith(b"\xef\xbb\xbf")  # BOM for Excel
-    res = CliRunner().invoke(cli, ["check", "192.168.3.39", "--format", "json"])
+    res = run_cli(["check", "192.168.3.39", "--format", "json"])
     assert json.loads(res.output)["devices"][0]["device"]["host"] == "192.168.3.39"
 
 
@@ -160,9 +156,9 @@ def _patch_problem_on_this_pc(monkeypatch):
     return seen
 
 
-def test_bare_netdiag_checks_this_pc_then_suggests_next_commands(monkeypatch):
+def test_bare_netdiag_checks_this_pc_then_suggests_next_commands(monkeypatch, run_cli):
     seen = _patch_problem_on_this_pc(monkeypatch)
-    res = CliRunner().invoke(cli, [])
+    res = run_cli([])
     assert seen["devices"] == [] and seen["kw"]["include_host"] is True
     assert "no reply from 192.168.3.1" in res.stdout
     for cmd in ("netdiag check -f", "netdiag scan", "netdiag soak", "netdiag --help"):
@@ -170,48 +166,48 @@ def test_bare_netdiag_checks_this_pc_then_suggests_next_commands(monkeypatch):
     assert res.exit_code == 1
 
 
-def test_bare_netdiag_takes_the_group_options(monkeypatch):
+def test_bare_netdiag_takes_the_group_options(monkeypatch, run_cli):
     _patch_problem_on_this_pc(monkeypatch)
-    res = CliRunner().invoke(cli, ["--lang", "ja"])
+    res = run_cli(["--lang", "ja"])
     assert "結論" in res.stdout and "netdiag check -f 台帳.csv" in res.stderr
-    res = CliRunner().invoke(cli, ["--lang", "en"])
+    res = run_cli(["--lang", "en"])
     assert "Result:" in res.stdout and "netdiag check -f devices.csv" in res.stderr
 
 
-def test_netdiag_help_does_not_run_the_check(monkeypatch):
+def test_netdiag_help_does_not_run_the_check(monkeypatch, run_cli):
     seen = _patch_run(monkeypatch)
     for flag in ("--help", "-h"):
-        res = CliRunner().invoke(cli, [flag])
+        res = run_cli([flag])
         assert res.exit_code == 0 and "Usage:" in res.stdout
     assert seen == {}
 
 
-def test_check_lang_option(monkeypatch):
+def test_check_lang_option(monkeypatch, run_cli):
     _patch_run(monkeypatch)
-    res = CliRunner().invoke(cli, ["--lang", "ja", "check", "192.168.3.39"])
+    res = run_cli(["--lang", "ja", "check", "192.168.3.39"])
     assert "結論" in res.output
-    res = CliRunner().invoke(cli, ["--lang", "en", "check", "192.168.3.39"])
+    res = run_cli(["--lang", "en", "check", "192.168.3.39"])
     assert "Result:" in res.output
 
 
-def test_ping_command_statistics(monkeypatch):
+def test_ping_command_statistics(monkeypatch, run_cli):
     import netdiag.measure as measure
 
     st = PingStats(
         target="h", sent=10, received=10, rtts_ms=[0.5] * 10, method="icmp-socket"
     )
     monkeypatch.setattr(measure, "ping", lambda host, **kw: st)
-    res = CliRunner().invoke(cli, ["ping", "192.168.3.39"])
+    res = run_cli(["ping", "192.168.3.39"])
     assert res.exit_code == 0
     assert "10/10" in res.output and "95% upper" in res.output
     down = PingStats(target="h", sent=10, received=0)
     monkeypatch.setattr(measure, "ping", lambda host, **kw: down)
-    assert CliRunner().invoke(cli, ["ping", "192.168.3.39"]).exit_code == 1
-    res = CliRunner().invoke(cli, ["ping", "--json", "192.168.3.39"])
+    assert run_cli(["ping", "192.168.3.39"]).exit_code == 1
+    res = run_cli(["ping", "--json", "192.168.3.39"])
     assert json.loads(res.output)["received"] == 0
 
 
-def test_scan_command_and_save(monkeypatch, tmp_path):
+def test_scan_command_and_save(monkeypatch, tmp_path, run_cli):
     import netdiag.scan as scan_mod
 
     hits = [
@@ -232,12 +228,12 @@ def test_scan_command_and_save(monkeypatch, tmp_path):
         ),
     )
     out = tmp_path / "found.csv"
-    res = CliRunner().invoke(cli, ["scan", "192.168.3.0/24", "--save", str(out)])
+    res = run_cli(["scan", "192.168.3.0/24", "--save", str(out)])
     assert res.exit_code == 0, res.output
     assert "2 of 254" in res.output and "ARP only" in res.output
     saved = out.read_bytes().decode("utf-8-sig")
     assert "192.168.3.39" in saved and "00:26:92:aa:bb:cc" in saved
-    res = CliRunner().invoke(cli, ["scan", "192.168.3.0/24", "--format", "json"])
+    res = run_cli(["scan", "192.168.3.0/24", "--format", "json"])
     assert json.loads(res.output)["found"] == 2
 
 
@@ -250,7 +246,7 @@ def test_scan_rejects_bad_ports_and_networks():
         assert exc.value.code == 4
 
 
-def test_scenario_with_devices_runs_the_device_check(monkeypatch, tmp_path):
+def test_scenario_with_devices_runs_the_device_check(monkeypatch, tmp_path, run_cli):
     seen = _patch_run(monkeypatch)
     sc = tmp_path / "line1.json"
     sc.write_text(
@@ -264,15 +260,15 @@ def test_scenario_with_devices_runs_the_device_check(monkeypatch, tmp_path):
         ),
         encoding="utf-8",
     )
-    res = CliRunner().invoke(cli, ["scenario", str(sc)])
+    res = run_cli(["scenario", str(sc)])
     assert res.exit_code == 0, res.output
     assert seen["devices"][0].ports == [502]
     assert seen["kw"]["only"] == ["interface", "link"]
     assert "ライン1" in res.output
 
 
-def test_help_mentions_device_lists():
-    res = CliRunner().invoke(cli, ["check", "--help"])
+def test_help_mentions_device_lists(run_cli):
+    res = run_cli(["check", "--help"])
     assert (
         "--file" in res.output and "--port" in res.output and "--internet" in res.output
     )

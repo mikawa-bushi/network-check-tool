@@ -7,63 +7,58 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-import click
-
 from ..core import ExitCode, InputError
-from ..i18n import tr
+from ..i18n import Text, tr
 from ..inventory import devices_to_csv, parse_ports
-from ._app import H, Progress, cli, color_wanted, write_output
+from ._app import Progress, cli, color_wanted, echo, write_output
+from ._parser import Choice, File, argument, option
 
 
 @cli.command()
-@click.argument("networks", nargs=-1, metavar="[NETWORK]...")
-@click.option(
+@argument("networks", nargs=-1, metavar="[NETWORK]...")
+@option(
     "--save",
-    type=click.Path(dir_okay=False),
-    help=H(
+    type=File(),
+    help=Text(
         "見つかった機器を台帳CSVとして保存（名前を書き足して check -f に使えます）",
         "Save found devices as a device-list CSV (add names, then use with check -f).",
     ),
 )
-@click.option(
+@option(
     "--count",
     type=int,
     default=2,
-    help=H("1アドレスあたりのping回数", "Pings per address."),
+    help=Text("1アドレスあたりのping回数", "Pings per address."),
 )
-@click.option(
+@option(
     "--timeout",
     type=float,
     default=1.0,
-    help=H("応答待ち[秒]", "Seconds to wait for replies."),
+    help=Text("応答待ち[秒]", "Seconds to wait for replies."),
 )
-@click.option(
+@option(
     "-p",
     "--port",
     "ports",
     multiple=True,
-    help=H(
+    help=Text(
         "見つかった機器でだけ確認するTCPポート（指定時のみ。既定はポートに触れません）",
         "TCP port to check on found devices only (off by default).",
     ),
 )
-@click.option(
+@option(
     "--names",
     is_flag=True,
-    help=H("逆引きでホスト名も調べる", "Also reverse-resolve host names."),
+    help=Text("逆引きでホスト名も調べる", "Also reverse-resolve host names."),
 )
-@click.option(
+@option(
     "--max-hosts",
     type=int,
     default=512,
-    help=H("走査するアドレス数の上限", "Upper bound on addresses to sweep."),
+    help=Text("走査するアドレス数の上限", "Upper bound on addresses to sweep."),
 )
-@click.option(
-    "--format", "fmt", type=click.Choice(["text", "json", "csv"]), default="text"
-)
-@click.option(
-    "--no-color", is_flag=True, help=H("色を付けない", "Disable ANSI colour.")
-)
+@option("--format", "fmt", type=Choice(["text", "json", "csv"]), default="text")
+@option("--no-color", is_flag=True, help=Text("色を付けない", "Disable ANSI colour."))
 def scan(networks, save, count, timeout, ports, names, max_hosts, fmt, no_color):
     """同じネットワーク上の機器を一覧します / Discover devices on a subnet.
 
@@ -87,7 +82,7 @@ def scan(networks, save, count, timeout, ports, names, max_hosts, fmt, no_color)
         nets, notes = default_networks(netinfo.snapshot(), max_hosts=max_hosts)
         limit = None
     if not nets:
-        click.echo(
+        echo(
             tr(
                 "走査できるネットワークがありません（IPv4を持つNICがない）",
                 "no network to scan (no IPv4 NIC)",
@@ -154,7 +149,7 @@ def _save(path: Path, text: str) -> None:
         with path.open("x", encoding="utf-8-sig", newline="") as f:
             f.write(text)
     except OSError as e:
-        click.echo(
+        echo(
             tr(
                 f"台帳CSVを保存できませんでした（{path}: {e.strerror or e}）。"
                 "結果は上に表示したとおりです",
@@ -164,7 +159,7 @@ def _save(path: Path, text: str) -> None:
             err=True,
         )
         sys.exit(ExitCode.USAGE)
-    click.echo(
+    echo(
         tr(f"台帳CSVを保存しました: {path}", f"device list saved to {path}"),
         err=True,
     )
@@ -177,7 +172,7 @@ def _print_text(result, no_color: bool) -> None:
     st = Style(color=color_wanted(no_color))
     found = len(result.hits)
     silent = sum(1 for h in result.hits if h.arp_only)
-    click.echo(
+    echo(
         st.bold(
             tr(
                 f"{', '.join(result.networks)}: {result.probed} アドレス中 {found} 台を検出"
@@ -188,7 +183,7 @@ def _print_text(result, no_color: bool) -> None:
         )
     )
     for n in result.notes:
-        click.echo(st.dim(tr(f"  範囲を縮小: {n}", f"  range narrowed: {n}")))
+        echo(st.dim(tr(f"  範囲を縮小: {n}", f"  range narrowed: {n}")))
     header = [
         tr("IPアドレス", "IP address"),
         tr("MACアドレス", "MAC"),
@@ -218,19 +213,17 @@ def _print_text(result, no_color: bool) -> None:
             [h.ip, h.mac or "—", (h.vendor or "")[:28], reply, rtt, ", ".join(note)]
         )
     widths = [max(width(r[i]) for r in rows + [header]) for i in range(len(header))]
-    click.echo(
+    echo(
         "  "
         + st.dim(
             "  ".join(pad(header[i], widths[i]) for i in range(len(header))).rstrip()
         )
     )
     for r in rows:
-        click.echo(
-            "  " + "  ".join(pad(r[i], widths[i]) for i in range(len(r))).rstrip()
-        )
+        echo("  " + "  ".join(pad(r[i], widths[i]) for i in range(len(r))).rstrip())
     for ip, macs in result.duplicates:
         seen = f" (MAC {', '.join(macs)})" if macs else ""
-        click.echo(
+        echo(
             st.status(
                 Status.FAIL,
                 tr(

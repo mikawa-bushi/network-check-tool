@@ -1,84 +1,83 @@
-"""The ``netdiag`` click group and helpers shared by every subcommand."""
+"""The ``netdiag`` command group and helpers shared by every subcommand."""
 
 from __future__ import annotations
 
-import inspect
+import codecs
 import logging
 import os
+import re
 import sys
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Iterable, List, Optional, Sequence
 from urllib.parse import urlparse
-
-import click
 
 from .. import __version__
 from ..core import InputError
-from ..i18n import detect, set_language, tr
+from ..i18n import Text, set_language, tr
+from ._parser import (
+    BadParameter,
+    Choice,
+    Context,
+    File,
+    ParamType,
+    group,
+    option,
+    version_option,
+)
 
 logger = logging.getLogger("netdiag.cli")
 
-# click stores help texts when the commands are defined, before --lang is
-# parsed. H() returns the environment's language and remembers both, so the
-# help is rendered again in the language active when it is printed.
-_HELP_JA = detect() == "ja"
-_HELP_PAIRS: Dict[str, Tuple[str, str]] = {}
 
-
-def H(ja: str, en: str) -> str:
-    """Help text, printed in the language that --lang (or the environment) picks.
-
-    Each text has one translation: a Japanese text paired with two English
-    ones would print the other command's wording.
-    """
-    for text in (ja, en):
-        for key in (text, inspect.cleandoc(text)):
-            if _HELP_PAIRS.setdefault(key, (ja, en)) != (ja, en):
-                raise ValueError(f"help text {key!r} has two translations")
-    return ja if _HELP_JA else en
-
-
-def _localized(text: Optional[str]) -> Optional[str]:
-    pair = _HELP_PAIRS.get(text) if text else None
-    return tr(*pair) if pair else text
-
-
-def _lang_in(args: Sequence[str]) -> Optional[str]:
+def _lang_from(args: Sequence[str]) -> None:
+    """Apply a ``--lang`` anywhere on the command line before it is read, so
+    that ``--help`` and a usage error on it are already in that language."""
     for i, arg in enumerate(args):
         if arg.startswith("--lang="):
-            return arg.partition("=")[2]
-        if arg == "--lang" and i + 1 < len(args):
-            return args[i + 1]
-    return None
-
-
-class _LocalizedHelp:
-    def format_help(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
-        self.help = _localized(self.help)
-        for param in self.get_params(ctx):
-            param.help = _localized(getattr(param, "help", None))
-        super().format_help(ctx, formatter)
-
-    def get_short_help_str(self, limit: int = 45) -> str:
-        self.help = _localized(self.help)
-        return super().get_short_help_str(limit)
-
-
-class _Command(_LocalizedHelp, click.Command):
-    pass
-
-
-class _Group(_LocalizedHelp, click.Group):
-    command_class = _Command
-    group_class = type
-
-    def parse_args(self, ctx: click.Context, args: List[str]) -> List[str]:
-        # --lang has to hold before click parses the line, so that --help and a
-        # usage error on the same line are already in that language.
-        lang = _lang_in(args) if ctx.parent is None else None
+            lang = arg.partition("=")[2]
+        elif arg == "--lang" and i + 1 < len(args):
+            lang = args[i + 1]
+        else:
+            continue
         if lang:
             set_language(lang)
-        return super().parse_args(ctx, args)
+        return
+
+
+_ANSI = re.compile(r"\033\[[;?0-9]*[a-zA-Z]")
+
+
+def echo(message: object = "", err: bool = False, nl: bool = True) -> None:
+    """Print *message* to stdout, or stderr with *err*, and flush.
+
+    Colour codes are dropped when the stream is not a terminal. A stream that
+    Python set up as ASCII (``LANG=C`` without UTF-8) gets UTF-8, so Japanese
+    text is not lost.
+    """
+    stream = sys.stderr if err else sys.stdout
+    if stream is None:
+        return
+    text = str(message)
+    if not ansi_ok(stream):
+        text = _ANSI.sub("", text)
+    if nl:
+        text += "\n"
+    binary = getattr(stream, "buffer", None) if _is_ascii(stream) else None
+    if binary is not None:
+        stream.flush()
+        binary.write(text.encode("utf-8", "replace"))
+        binary.flush()
+        return
+    stream.write(text)
+    stream.flush()
+
+
+def _is_ascii(stream) -> bool:
+    try:
+        return (
+            codecs.lookup(getattr(stream, "encoding", None) or "ascii").name == "ascii"
+        )
+    except LookupError:
+        return False
 
 
 def _setup_logging(verbose: bool = False, log_file: Optional[str] = None) -> None:
@@ -121,12 +120,12 @@ DEFAULT_CONFIG = {
 }
 
 
-class HttpUrl(click.ParamType):
+class HttpUrl(ParamType):
     """An http:// or https:// URL. A bare ``host[:port][/path]`` means http://."""
 
     name = "URL"
 
-    def convert(self, value, param, ctx) -> str:
+    def convert(self, value: str) -> str:
         url = value if "://" in value else "http://" + value
         try:
             parsed = urlparse(url)
@@ -138,13 +137,11 @@ class HttpUrl(click.ParamType):
         except ValueError:
             usable = False
         if not usable:
-            self.fail(
+            raise BadParameter(
                 tr(
                     f"http:// か https:// で始まる URL を指定してください: {value}",
                     f"give an http:// or https:// URL: {value}",
-                ),
-                param,
-                ctx,
+                )
             )
         return url
 
@@ -187,7 +184,7 @@ def _print_report(text: str, fmt: str) -> None:
     """Text goes to the console as text. html/json/csv go out as the same bytes
     a file gets, whatever the locale's encoding."""
     if fmt == "text":
-        click.echo(text)
+        echo(text)
         return
     data = _report_bytes(text, fmt)
     if not data.endswith(b"\n"):
@@ -228,11 +225,14 @@ def output_path(output: Optional[str], inputs: Iterable[str] = ()) -> Optional[s
     return output
 
 
+# The --log-file of the run in progress, for log_file_apart_from.
+_log_file: Optional[str] = None
+
+
 def log_file_apart_from(inputs: Iterable[str]) -> None:
     """Refuse a ``--log-file`` that is one of *inputs*, before anything is
     logged: a crashed check would append its traceback to the device list."""
-    ctx = click.get_current_context(silent=True)
-    log_file = ctx.find_root().params.get("log_file") if ctx is not None else None
+    log_file = _log_file
     if not log_file or not Path(log_file).exists():
         return
     if any(os.path.samefile(log_file, src) for src in inputs):
@@ -273,7 +273,7 @@ def write_output(text: str, output: Optional[str], fmt: str) -> None:
 def save_report(text: str, output: str, fmt: str) -> None:
     """Save *text* to the file *output* as write_output would; raise OSError on failure."""
     Path(output).write_bytes(_report_bytes(text, fmt))
-    click.echo(
+    echo(
         tr(f"レポートを保存しました: {output}", f"report written to {output}"),
         err=True,
     )
@@ -440,7 +440,7 @@ class Progress:
 
     def __call__(self, message: str) -> None:
         if self.enabled:
-            click.echo(f"\r\033[K… {message}", nl=False, err=True)
+            echo(f"\r\033[K… {message}", nl=False, err=True)
             self._shown = True
 
     def checking(self, name: str) -> None:
@@ -449,46 +449,48 @@ class Progress:
 
     def done(self) -> None:
         if self.enabled and self._shown:
-            click.echo("\r\033[K", nl=False, err=True)
+            echo("\r\033[K", nl=False, err=True)
             self._shown = False
 
 
-@click.group(
-    cls=_Group,
-    context_settings={"help_option_names": ["-h", "--help"]},
-    invoke_without_command=True,
-)
-@click.version_option(version=__version__, prog_name="netdiag")
-@click.option(
+def _check_then_next_steps(ctx: Context) -> None:
+    """``netdiag`` alone checks this PC, then suggests what to try next."""
+    try:
+        ctx.command.commands["check"].main([], ctx.child("check"))
+    except SystemExit:
+        echo(_next_steps(), err=True)
+        raise
+
+
+@group(name="netdiag", no_command=_check_then_next_steps, before_read=_lang_from)
+@version_option(version=__version__, prog_name="netdiag")
+@option(
     "--lang",
-    type=click.Choice(["ja", "en"]),
+    type=Choice(["ja", "en"]),
     default=None,
-    help=H(
+    help=Text(
         "表示言語（既定: 環境変数 NETDIAG_LANG / ロケール、なければ日本語）",
         "Display language (default: NETDIAG_LANG / locale, else Japanese).",
     ),
 )
-@click.option(
+@option(
     "--verbose",
     "-v",
     is_flag=True,
-    help=H(
+    help=Text(
         "デバッグログ（内部エラーになったチェックのトレースバックなど）を標準エラーへ出力",
         "Write the debug log (such as the traceback of a check that crashed) to stderr.",
     ),
 )
-@click.option(
+@option(
     "--log-file",
-    type=click.Path(dir_okay=False),
-    help=H(
+    type=File(),
+    help=Text(
         "デバッグログを標準エラーではなくこのファイルへ出力",
         "Write the debug log to this file instead of stderr.",
     ),
 )
-@click.pass_context
-def cli(
-    ctx: click.Context, lang: Optional[str], verbose: bool, log_file: Optional[str]
-) -> None:
+def cli(lang: Optional[str], verbose: bool, log_file: Optional[str]) -> None:
     """netdiag — 設備ネットワークの診断 / network & device diagnosis.
 
     \b
@@ -497,15 +499,11 @@ def cli(
     netdiag check -f devices.csv   台帳の全機器をまとめて診断
     netdiag scan                   同じネットワーク上の機器を一覧
     """
+    global _log_file
     from .. import probes, runner  # noqa: F401  (register the built-in probes)
     from ..plugins import load_plugins
 
     set_language(lang)
+    _log_file = log_file
     _setup_logging(verbose=verbose, log_file=log_file)
     load_plugins()
-    if ctx.invoked_subcommand is None:
-        try:
-            ctx.invoke(ctx.command.get_command(ctx, "check"))
-        except SystemExit:
-            click.echo(_next_steps(), err=True)
-            raise

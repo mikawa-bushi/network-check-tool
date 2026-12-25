@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- netdiag no longer depends on click. `pip install network-check-tool`
+  installs netdiag alone. The `yaml` and `scenario` extras still add PyYAML.
+
 ### Removed
 - The single-diagnosis renderers `netdiag.report.render_terminal`,
   `render_json` and `render_html`. `render_check_text`, `render_check_json`

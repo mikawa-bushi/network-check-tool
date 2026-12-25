@@ -5,14 +5,13 @@ from __future__ import annotations
 import socket
 import sys
 
-import click
-
 from ..core import InputError, Status
-from ..i18n import tr
+from ..i18n import Text, tr
 from ..peer import DEFAULT_PORT
-from ._app import H, cli
+from ._app import cli, echo
+from ._parser import IntRange, argument, option
 
-_PORT = click.IntRange(1, 65535)
+_PORT = IntRange(1, 65535)
 
 
 @cli.group()
@@ -21,15 +20,15 @@ def peer():
 
 
 @peer.command("serve")
-@click.option(
+@option(
     "--host",
     default="0.0.0.0",
-    help=H(
+    help=Text(
         "待ち受けアドレス（既定: すべてのアダプター）",
         "Address to listen on (default: every adapter).",
     ),
 )
-@click.option("--port", default=DEFAULT_PORT, type=_PORT)
+@option("--port", default=DEFAULT_PORT, type=_PORT)
 def peer_serve(host, port):
     """相手側で応答役を起動（Ctrl-C で停止）/ Run the responder on the other end.
 
@@ -53,7 +52,7 @@ def peer_serve(host, port):
                 "or stop the program using it; --host must be an address of this PC.",
             )
         ) from e
-    click.echo(
+    echo(
         tr(
             f"応答役を {host}:{port} (UDP+TCP) で起動しました。Ctrl-C で停止。",
             f"peer responder listening on {host}:{port} (UDP+TCP). Ctrl-C to stop.",
@@ -81,15 +80,15 @@ def _no_reply_message(address: str, port: int, refused: bool) -> str:
 
 
 @peer.command("test")
-@click.argument("address")
-@click.option("--port", default=DEFAULT_PORT, type=_PORT)
-@click.option(
+@argument("address")
+@option("--port", default=DEFAULT_PORT, type=_PORT)
+@option(
     "--count",
     default=50,
-    type=click.IntRange(min=1),
-    help=H("ロス/ジッタ測定のUDP回数", "UDP probes for loss/jitter."),
+    type=IntRange(min=1),
+    help=Text("ロス/ジッタ測定のUDP回数", "UDP probes for loss/jitter."),
 )
-@click.option("--throughput/--no-throughput", default=True)
+@option("--throughput/--no-throughput", default=True)
 def peer_test(address, port, count, throughput):
     """ADDRESS の応答役に対してロス・ジッタ・スループットを測定 / Measure against a peer.
 
@@ -108,10 +107,10 @@ def peer_test(address, port, count, throughput):
             )
         ) from e
     if rep.error:
-        click.echo(f"✘ {address}:{port} — {rep.error}", err=True)
+        echo(f"✘ {address}:{port} — {rep.error}", err=True)
         sys.exit(Status.FAIL.exit_code)
     if rep.received == 0:
-        click.echo(_no_reply_message(address, port, rep.refused))
+        echo(_no_reply_message(address, port, rep.refused))
         sys.exit(Status.UNKNOWN.exit_code)
     upper = loss_upper_bound_pct(rep.sent - rep.received, rep.sent)
     bound = (
@@ -119,14 +118,14 @@ def peer_test(address, port, count, throughput):
         if upper is not None and rep.received == rep.sent
         else ""
     )
-    click.echo(
+    echo(
         tr(
             f"損失:   {rep.loss_pct:.1f}%{bound}  （{rep.received}/{rep.sent} 応答）",
             f"loss: {rep.loss_pct:.1f}%{bound}  ({rep.received}/{rep.sent} returned)",
         )
     )
     if rep.avg_rtt_ms is not None:
-        click.echo(
+        echo(
             tr(
                 f"RTT:    平均 {rep.avg_rtt_ms:.2f}ms  ジッタ {rep.jitter_ms or 0:.2f}ms",
                 f"rtt:  avg {rep.avg_rtt_ms:.2f}ms  jitter {rep.jitter_ms or 0:.2f}ms",
@@ -136,12 +135,12 @@ def peer_test(address, port, count, throughput):
     if throughput:
         mbps = measure_throughput(address, port=port)
         if mbps is not None:
-            click.echo(
+            echo(
                 tr(f"スループット: {mbps:.1f} Mbit/s", f"throughput: {mbps:.1f} Mbit/s")
             )
         else:
             statuses.append(Status.UNKNOWN)
-            click.echo(
+            echo(
                 tr(
                     f"スループット: 測定できませんでした（TCP {port} に接続できない）",
                     f"throughput: not measured (cannot connect to TCP {port})",

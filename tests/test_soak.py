@@ -11,10 +11,8 @@ import re
 import threading
 
 import pytest
-from click.testing import CliRunner
 
 from netdiag import netinfo
-from netdiag.cli import cli
 from netdiag.core import Status
 from netdiag.inventory import Device
 from netdiag.netinfo.model import (
@@ -246,7 +244,7 @@ def test_heatmap_draws_a_run_of_alike_minutes_as_one_cell():
 
 
 @pytest.fixture
-def fake_soak(monkeypatch):
+def fake_soak(monkeypatch, run_cli):
     """A wired PC and a ping stream in which PLC=10.0.0.2 drops 6 requests."""
     import netdiag.measure as measure
 
@@ -278,9 +276,7 @@ def fake_soak(monkeypatch):
 
     monkeypatch.setattr(measure, "ping_stream", fake_stream)
     fast = ["--duration", "1", "--interval", "0.01", "--timeout", "0.05"]
-    return lambda *args: CliRunner().invoke(
-        cli, ["soak", "10.0.0.1", "PLC=10.0.0.2", *fast, *args]
-    )
+    return lambda *args: run_cli(["soak", "10.0.0.1", "PLC=10.0.0.2", *fast, *args])
 
 
 def test_soak_command_end_to_end_with_a_fake_stream(fake_soak, tmp_path):
@@ -312,9 +308,9 @@ def test_soak_csv_goes_to_stdout_without_a_file(fake_soak):
     )
 
 
-def test_soak_requires_devices():
-    res = CliRunner().invoke(cli, ["soak"])
-    assert res.exit_code == 2
+def test_soak_requires_devices(run_cli):
+    res = run_cli(["soak"])
+    assert res.exit_code == 4
 
 
 def test_track_threads_are_safe():

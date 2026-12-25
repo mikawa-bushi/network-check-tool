@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-import click
-
 from ..core import InputError, all_probes, get_probe
 from ..i18n import tr
-from ._app import cli
+from ._app import cli, echo
+from ._parser import argument
 
 
 @cli.command()
-@click.argument("probe_name", required=False)
+@argument("probe_name", required=False)
 def explain(probe_name):
     """各チェックの内容と、同じことを手で確かめるコマンドを表示 / Explain a check.
 
@@ -16,7 +15,7 @@ def explain(probe_name):
     isolate faults by hand, not just read a verdict.
     """
     if not probe_name:
-        click.echo(
+        echo(
             tr(
                 "チェック一覧（詳細は 'netdiag explain <名前>'）:\n",
                 "Available checks (run 'netdiag explain <name>' for detail):\n",
@@ -29,7 +28,7 @@ def explain(probe_name):
                 if getattr(cls, "scope", "host") == "target"
                 else ""
             )
-            click.echo(f"  {name.ljust(12)} [{cls.layer.ljust(6)}] {cls.what}{scope}")
+            echo(f"  {name.ljust(12)} [{cls.layer.ljust(6)}] {cls.what}{scope}")
         return
     cls = get_probe(probe_name)
     if not cls:
@@ -40,29 +39,29 @@ def explain(probe_name):
                 f"unknown check name: {probe_name}. Valid names: {names}",
             )
         )
-    click.echo(f"# {probe_name} — {cls.title}  (layer {cls.layer})\n")
-    click.echo(tr("内容: ", "What:  ") + str(cls.what))
-    click.echo(tr("理由: ", "Why:   ") + str(cls.why))
+    echo(f"# {probe_name} — {cls.title}  (layer {cls.layer})\n")
+    echo(tr("内容: ", "What:  ") + str(cls.what))
+    echo(tr("理由: ", "Why:   ") + str(cls.why))
     if cls.depends_on:
-        click.echo(tr("前提: ", "Depends on: ") + ", ".join(cls.depends_on))
+        echo(tr("前提: ", "Depends on: ") + ", ".join(cls.depends_on))
     if cls.requires_root:
-        click.echo(
+        echo(
             tr(
                 "注意: 詳細な確認には管理者/root権限が必要（無い場合は省略されます）",
                 "Note:  needs root for full detail (degrades to skip otherwise).",
             )
         )
     if cls.manual_commands:
-        click.echo(tr("\n手で確かめるには:", "\nDo it yourself:"))
+        echo(tr("\n手で確かめるには:", "\nDo it yourself:"))
         for cmd in cls.manual_commands:
-            click.echo(f"  $ {cmd}")
+            echo(f"  $ {cmd}")
     means, steps = cls().advice(None, {})
     if steps:
-        click.echo(
+        echo(
             tr(
                 "\nこれが原因と診断されたときの確認手順:",
                 "\nWhen this is the root cause, next steps:",
             )
         )
         for s in steps:
-            click.echo(f"  - {s}")
+            echo(f"  - {s}")

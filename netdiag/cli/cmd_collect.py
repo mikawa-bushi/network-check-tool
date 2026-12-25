@@ -4,40 +4,37 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import click
-
-from ..i18n import tr
-from ._app import H, Progress, cli
+from ..i18n import Text, tr
+from ._app import Progress, cli, echo
+from ._parser import File, option
 
 
 @cli.command()
-@click.option(
+@option(
     "-o",
     "--output",
-    type=click.Path(dir_okay=False),
+    type=File(),
     default=None,
-    help=H(
+    help=Text(
         "保存先のzip（既定: netdiag-collect-日時.zip）",
         "Zip to write (default: netdiag-collect-<time>.zip).",
     ),
 )
-@click.option(
+@option(
     "--target",
     "targets",
     multiple=True,
-    help=H("追加でpingする機器（複数可）", "Extra device to ping (repeatable)."),
+    help=Text("追加でpingする機器（複数可）", "Extra device to ping (repeatable)."),
 )
-@click.option(
+@option(
     "--no-mask",
     is_flag=True,
-    help=H(
+    help=Text(
         "IP・MAC・PC名などを伏せずに保存（社内でのみ使用）",
         "Keep IPs/MACs/host names unmasked (internal use only).",
     ),
 )
-@click.option(
-    "--no-ping", is_flag=True, help=H("pingを行わない", "Do not send any ping.")
-)
+@option("--no-ping", is_flag=True, help=Text("pingを行わない", "Do not send any ping."))
 def collect(output, targets, no_mask, no_ping):
     """実機の生出力をzipに収集（不具合報告・検証用）/ Collect raw output for verification.
 
@@ -60,20 +57,20 @@ def collect(output, targets, no_mask, no_ping):
     finally:
         progress.done()
     ran = len(res.commands)
-    click.echo(
+    echo(
         tr(
             f"{ran} 個のコマンド出力を保存しました: {res.path}",
             f"saved {ran} command outputs to {res.path}",
         )
     )
     if res.missing:
-        click.echo(
+        echo(
             tr(
                 f"  この環境に無いコマンド: {', '.join(res.missing)}",
                 f"  not available here: {', '.join(res.missing)}",
             )
         )
-    click.echo(
+    echo(
         tr(
             "  IP・MAC・PC名・SSID・ドメインは伏せてあります（--no-mask で無効）。送る前に内容を確認してください。",
             "  IPs, MACs, host/user names, SSIDs and domains are masked (--no-mask to keep). Review before sharing.",

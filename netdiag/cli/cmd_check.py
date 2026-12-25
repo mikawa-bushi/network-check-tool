@@ -5,10 +5,8 @@ from __future__ import annotations
 import sys
 from typing import List
 
-import click
-
 from ..core import InputError
-from ..i18n import tr
+from ..i18n import Text, tr
 from ..inventory import (
     Device,
     InventoryError,
@@ -18,17 +16,27 @@ from ..inventory import (
     parse_target_spec,
 )
 from ._app import (
-    H,
     HttpUrl,
     Progress,
     _build_config,
     _split_csv,
     cli,
     color_wanted,
+    echo,
     format_from_path,
     log_file_apart_from,
     output_path,
     write_check_report,
+)
+from ._parser import (
+    BadParameter,
+    Choice,
+    File,
+    FloatRange,
+    IntRange,
+    UsageError,
+    argument,
+    option,
 )
 
 
@@ -57,7 +65,7 @@ def _collect_devices(targets, device_files, ports) -> List[Device]:
         for spec in targets:
             devices.append(parse_target_spec(spec))
     except InventoryError as e:
-        raise click.UsageError(str(e)) from e
+        raise UsageError(str(e)) from e
     for d in devices:
         for p in extra:
             if p not in d.ports:
@@ -65,7 +73,7 @@ def _collect_devices(targets, device_files, ports) -> List[Device]:
     return devices
 
 
-def _host(ctx: click.Context, param: click.Parameter, value):
+def _host(value):
     """A host from the command line, read like a ledger cell: ``192.168.001.010``
     is ``192.168.1.10``, not the octal address the OS resolver would make of it."""
     if value is None:
@@ -73,11 +81,11 @@ def _host(ctx: click.Context, param: click.Parameter, value):
     try:
         return normalize_host(value)
     except InventoryError as e:
-        raise click.BadParameter(str(e)) from e
+        raise BadParameter(str(e)) from e
 
 
-_COUNT = click.IntRange(min=1)
-_SECONDS = click.FloatRange(min=0, min_open=True)
+_COUNT = IntRange(min=1)
+_SECONDS = FloatRange(min=0, min_open=True)
 
 _CHECK_HELP_JA = """このPCと機器のネットワークを診断します。
 
@@ -112,164 +120,164 @@ Exit codes:
 """
 
 
-@cli.command(help=H(_CHECK_HELP_JA, _CHECK_HELP_EN))
-@click.argument("targets", nargs=-1, metavar="[TARGET]...")
-@click.option(
+@cli.command(help=Text(_CHECK_HELP_JA, _CHECK_HELP_EN))
+@argument("targets", nargs=-1, metavar="[TARGET]...")
+@option(
     "-f",
     "--file",
     "device_files",
-    type=click.Path(exists=True, dir_okay=False),
+    type=File(exists=True),
     multiple=True,
-    help=H(
+    help=Text(
         "機器台帳（CSV・YAML・JSON・TOML）。Excelで保存したCSVもそのまま読めます",
         "Device list (CSV/YAML/JSON/TOML); Excel-saved CSV works as-is.",
     ),
 )
-@click.option(
+@option(
     "-p",
     "--port",
     "ports",
     multiple=True,
-    help=H(
+    help=Text(
         "全機器で確認するTCPポート（番号 または modbus/enip/opcua/s7/melsoft/fins など）",
         "TCP port to check on every device (number or modbus/enip/opcua/s7/melsoft/fins ...).",
     ),
 )
-@click.option(
+@option(
     "--count",
     type=_COUNT,
     default=None,
-    help=H(
+    help=Text(
         "1台あたりのping回数（既定 10。OSのpingコマンドで測るときは 5）。断続的な不調は 100〜300 で測ると確実です",
         "Pings per target (default 10, or 5 when the system ping command is used). Use 100-300 to catch intermittent loss.",
     ),
 )
-@click.option(
+@option(
     "--interval",
     type=_SECONDS,
     default=None,
-    help=H("ping間隔[秒]（既定 0.2）", "Seconds between pings (default 0.2)."),
+    help=Text("ping間隔[秒]（既定 0.2）", "Seconds between pings (default 0.2)."),
 )
-@click.option(
+@option(
     "--duration",
     type=_SECONDS,
     default=None,
-    help=H(
+    help=Text(
         "測定時間[秒]。指定すると回数 = 時間 ÷ 間隔",
         "Measure for this many seconds (count = duration / interval).",
     ),
 )
-@click.option(
+@option(
     "--timeout",
     "ping_timeout",
     type=_SECONDS,
     default=None,
-    help=H(
+    help=Text(
         "1回のping応答待ち[秒]（既定 1.0）",
         "Seconds to wait for each reply (default 1.0).",
     ),
 )
-@click.option(
+@option(
     "--internet",
     is_flag=True,
-    help=H(
+    help=Text(
         "インターネット接続（外部到達・DNS・IPv6）も確認する。閉じた設備ネットワークでは不要",
         "Also check internet access (external, DNS, IPv6). Not needed on closed equipment networks.",
     ),
 )
-@click.option(
+@option(
     "--external-ip",
     callback=_host,
-    help=H(
+    help=Text(
         "外部到達確認に使うIP（指定すると --internet）",
         "Off-LAN IP for the reachability check (implies --internet).",
     ),
 )
-@click.option(
+@option(
     "--dns-name",
-    help=H(
+    help=Text(
         "名前解決確認に使うホスト名（指定すると --internet）",
         "Hostname for the DNS check (implies --internet).",
     ),
 )
-@click.option(
+@option(
     "--tcp",
     multiple=True,
     metavar="HOST:PORT",
-    help=H(
+    help=Text(
         "このPCから確認するTCPサービス（複数可）",
         "TCP service(s) to test from this PC. Repeatable.",
     ),
 )
-@click.option(
+@option(
     "--http-url",
     type=HttpUrl(),
-    help=H(
+    help=Text(
         "HTTP/TLSの段階別タイミングを測るURL",
         "URL for the HTTP/TLS phase-timing check.",
     ),
 )
-@click.option(
+@option(
     "--only",
-    help=H(
+    help=Text(
         "実行するチェックをカンマ区切りで限定",
         "Comma-separated probe names to run exclusively.",
     ),
 )
-@click.option(
+@option(
     "--skip",
-    help=H("省略するチェック（カンマ区切り）", "Comma-separated probe names to skip."),
+    help=Text(
+        "省略するチェック（カンマ区切り）", "Comma-separated probe names to skip."
+    ),
 )
-@click.option(
+@option(
     "--format",
     "fmt",
-    type=click.Choice(["text", "json", "html", "csv"]),
+    type=Choice(["text", "json", "html", "csv"]),
     default=None,
-    help=H(
+    help=Text(
         "出力形式（-o の拡張子からも判定）",
         "Output format (also inferred from -o's extension).",
     ),
 )
-@click.option(
+@option(
     "-o",
     "--output",
-    type=click.Path(dir_okay=False, allow_dash=True),
-    help=H(
+    type=File(allow_dash=True),
+    help=Text(
         "レポートをファイルに保存（- は標準出力）",
         "Write the report to a file (- for stdout).",
     ),
 )
-@click.option(
+@option(
     "--all",
     "show_all",
     is_flag=True,
-    help=H("対象外の項目も表示", "Also show not-applicable checks."),
+    help=Text("対象外の項目も表示", "Also show not-applicable checks."),
 )
-@click.option(
+@option(
     "--reasoning",
     is_flag=True,
-    help=H(
+    help=Text(
         "診断エンジンの推論過程を表示（-v はログ用で別物）",
         "Show the engine's step-by-step reasoning in the report. "
         "(Distinct from the global -v/--verbose, which controls logging.)",
     ),
 )
-@click.option(
-    "--no-color", is_flag=True, help=H("色を付けない", "Disable ANSI colour.")
-)
-@click.option(
+@option("--no-color", is_flag=True, help=Text("色を付けない", "Disable ANSI colour."))
+@option(
     "--jobs",
     type=_COUNT,
     default=1,
-    help=H(
+    help=Text(
         "このPCのチェックを並列実行（1=直列。3〜4推奨）",
         "Run independent probes concurrently (1=serial default; 3-4 recommended).",
     ),
 )
-@click.option(
+@option(
     "--no-host",
     is_flag=True,
-    help=H(
+    help=Text(
         "このPCの確認を省き、機器だけ確認",
         "Skip this PC's checks; check the devices only.",
     ),
@@ -339,24 +347,22 @@ def check(
 
 
 @cli.command()
-@click.argument("host", callback=_host)
-@click.option(
-    "--count", "-c", type=_COUNT, default=10, help=H("回数", "Number of pings.")
-)
-@click.option(
+@argument("host", callback=_host)
+@option("--count", "-c", type=_COUNT, default=10, help=Text("回数", "Number of pings."))
+@option(
     "--interval",
     "-i",
     type=_SECONDS,
     default=0.2,
-    help=H("間隔[秒]", "Seconds between pings."),
+    help=Text("間隔[秒]", "Seconds between pings."),
 )
-@click.option(
+@option(
     "--timeout",
     type=_SECONDS,
     default=1.0,
-    help=H("1回の応答待ち[秒]", "Seconds to wait for each reply."),
+    help=Text("1回の応答待ち[秒]", "Seconds to wait for each reply."),
 )
-@click.option("--json", "as_json", is_flag=True, help=H("JSONで出力", "Output JSON."))
+@option("--json", "as_json", is_flag=True, help=Text("JSONで出力", "Output JSON."))
 def ping(host, count, interval, timeout, as_json):
     """pingの精密統計（損失の95%上限・中央値/p95/最大・ジッタ）/ Precise ping statistics.
 
@@ -375,14 +381,14 @@ def ping(host, count, interval, timeout, as_json):
     else:
         status = Status.UNKNOWN if st.error else Status.FAIL
     if as_json:
-        click.echo(json.dumps(st.to_dict(), ensure_ascii=False, indent=2))
+        echo(json.dumps(st.to_dict(), ensure_ascii=False, indent=2))
         sys.exit(status.exit_code)
     style = Style(color=color_wanted(False))
     if status == Status.UNKNOWN:
-        click.echo(f"{style.status(status)} {host}: {st.error}", err=True)
+        echo(f"{style.status(status)} {host}: {st.error}", err=True)
         sys.exit(status.exit_code)
-    click.echo(f"{style.status(status)} {host}: {ping_summary(st)}")
+    echo(f"{style.status(status)} {host}: {ping_summary(st)}")
     if st.errors:
         for msg, n in list(st.errors.items())[:3]:
-            click.echo(style.dim(f"    {msg} ×{n}"))
+            echo(style.dim(f"    {msg} ×{n}"))
     sys.exit(status.exit_code)
