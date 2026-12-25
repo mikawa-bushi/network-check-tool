@@ -6,6 +6,7 @@ steps. Commands live in ``cmd_*`` modules; the command group and shared helpers
 in ``_app``; the command-line reader in ``_parser``.
 """
 
+import os
 import sys
 import traceback
 from typing import List, NoReturn, Optional
@@ -36,6 +37,11 @@ def main(args: Optional[List[str]] = None, prog_name: Optional[str] = None) -> N
     Ctrl-C to 130.
     """
     harden_streams()  # before anything is printed, --help included
+    if os.environ.get("_NETDIAG_COMPLETE"):
+        # Shell completion came with click and went with it. A completion
+        # hook left in a shell startup file gets nothing back, instead of a
+        # check run whose report the shell would eval.
+        sys.exit(ExitCode.OK)
     try:
         if sys.platform == "win32":
             raise InputError(
@@ -48,7 +54,8 @@ def main(args: Optional[List[str]] = None, prog_name: Optional[str] = None) -> N
             )
         argv = sys.argv[1:] if args is None else list(args)
         try:
-            code = run(cli, argv, prog_name or detect_prog_name())
+            prog = detect_prog_name() if prog_name is None else prog_name
+            code = run(cli, argv, prog)
         except Help as h:  # --help or --version
             echo(h.text)
             code = ExitCode.OK

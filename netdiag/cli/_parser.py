@@ -478,7 +478,7 @@ class Context:
 
     def __init__(self, command: Command, path: str) -> None:
         self.command = command
-        self.path = path
+        self.path = path.lstrip()  # an empty program name leaves no gap
 
     def child(self, name: str) -> Context:
         return Context(self.command.commands[name], f"{self.path} {name}")
