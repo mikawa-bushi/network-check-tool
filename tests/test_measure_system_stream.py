@@ -170,6 +170,16 @@ def test_stream_ends_early_with_the_reason_when_ping_cannot_run(fake_ping, monke
     assert "command not available" in total.error
 
 
+def test_a_sweep_says_which_requests_were_answered(monkeypatch):
+    monkeypatch.setenv("NETDIAG_PING_METHOD", "system")
+    monkeypatch.setattr(icmpmod, "have", lambda cmd: True)
+    st = icmpmod.PingStats(target=HOST, sent=4, received=3, rtts_ms=[0.4] * 3)
+    monkeypatch.setattr(icmpmod, "system_ping", lambda target, **kw: st)
+    outcomes = []
+    icmpmod.ping_many([HOST], count=4, on_outcome=lambda *o: outcomes.append(o))
+    assert outcomes == [(HOST, True)] * 3 + [(HOST, False)]
+
+
 def test_batch_ping_without_a_route_is_all_lost_not_cannot_measure(monkeypatch):
     monkeypatch.setattr(icmpmod, "have", lambda cmd: True)
     no_route = CommandResult(

@@ -44,12 +44,13 @@ introduction (in Japanese) see the [README](../README.md).
   being measured as a competing failure; the lowest failing probe is the root
   cause. The cause probe's `advice()` turns the evidence into a plain-language
   explanation and numbered next steps (with the real addresses and names).
-- **`runner.py`** runs one complete check: the host sweep, one ping sweep for all
-  devices with ARP read before and after, a `route → reach → ports` diagnosis per
-  device (in parallel), and a final look at NIC error counters that grew during
-  the measurement.
+- **`runner.py`** runs one complete check. The host sweep and the devices run at
+  the same time: one ping sweep for all devices with ARP read before and after,
+  then a `route → reach → ports` diagnosis per device (in parallel). A final look
+  at the NIC error counters shows which grew during the measurement.
 - **`report/`** renders conclusion-first; all human text is Japanese or English
-  (`i18n.py`), machine output stays English.
+  (`i18n.py`), machine output stays English. `live.py` writes what `check`
+  shows on the terminal while it measures.
 
 ## Checks
 
@@ -120,6 +121,13 @@ Japanese), `-v/--verbose`, `--log-file`. `python -m netdiag` works where the
   the extension; CSV is written with a BOM for Excel).
 - `--all` shows not-applicable checks; `--reasoning` shows the engine's steps;
   `--no-host` checks devices only; `--jobs N` parallelises the host sweep.
+
+While `check` runs, the terminal shows what it is doing and each problem as soon
+as it is found. With the default settings, a device that has not answered a ping
+is named within about two seconds. That line is not a verdict yet: some devices
+never answer ping. The report at the end replaces these lines. On Linux, a
+silent device can take 8 s more, until the system has finished asking for it by
+ARP. The other devices do not wait for it.
 
 Exit codes. 3, 4, 5 and 130 mean the same for every command. `ping` follows
 the table (2: some replies lost). `snapshot diff` uses 2 for "changed", `soak`

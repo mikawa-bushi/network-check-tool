@@ -137,7 +137,15 @@ def test_parse_echo_reply_with_and_without_ipv4_header():
     not icmp_socket_available(), reason="unprivileged ICMP sockets not permitted here"
 )
 def test_live_socket_ping_of_loopback():
-    st = ping_many(["127.0.0.1"], count=5, interval=0.01, timeout=0.5)["127.0.0.1"]
+    outcomes = []
+    st = ping_many(
+        ["127.0.0.1"],
+        count=5,
+        interval=0.01,
+        timeout=0.5,
+        on_outcome=lambda *o: outcomes.append(o),
+    )["127.0.0.1"]
     assert st.method == "icmp-socket"
     assert (st.sent, st.received, st.duplicates) == (5, 5, 0)
+    assert outcomes == [("127.0.0.1", True)] * 5
     assert st.rtt.max < 50.0

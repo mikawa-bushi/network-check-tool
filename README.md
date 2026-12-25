@@ -87,6 +87,9 @@ netdiag check -f 台帳.csv          # 全機器を一括点検
 netdiag check -f 台帳.csv -o 点検結果.html   # 保存用レポート（.csv / .json も可）
 ```
 
+点検中は、見つかった問題をその場で画面に出します。応答しない機器の名前は約2秒で分かります。
+最後に、原因と次の確認をまとめた結果を表示します。
+
 台帳はExcelで「CSV（コンマ区切り）」保存したファイルがそのまま使えます（Shift_JIS / UTF-8 / UTF-16 対応）。
 例: [`examples/devices.csv`](https://github.com/mikawa-bushi/network-check-tool/blob/main/examples/devices.csv)
 

@@ -303,8 +303,8 @@
         <mxCell id="exitc" value="&lt;b&gt;終了コード&lt;/b&gt;（CheckReport.exit_code）&lt;br&gt;0 OK ／ 1 FAIL ／ 2 WARN ／ 3 INCOMPLETE&lt;br&gt;4 USAGE ／ 5 INTERNAL ／ 130 中断" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fffde7;strokeColor=#c9b458;align=left;verticalAlign=top;spacingLeft=10;spacingTop=6;" vertex="1" parent="1">
           <mxGeometry x="1150" y="450" width="520" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="n1" value="&lt;b&gt;ポイント&lt;/b&gt;&lt;br&gt;・チェックは probes/ の @register で登録表に載り、Engine はその表から選ぶ。&lt;br&gt;・依存先（例: gateway → external → dns）が FAIL なら、症状を測り直さず SKIP にする。&lt;br&gt;・機器の ping は 1 ソケット・1 スレッドで並行に送るので、30 台でも 1 台とほぼ同じ時間で終わる。&lt;br&gt;・scenario も同じ runner と Engine を通り、出力も write_check_report を共有する。" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fffde7;strokeColor=#c9b458;align=left;verticalAlign=top;spacingLeft=10;spacingTop=6;" vertex="1" parent="1">
-          <mxGeometry x="30" y="450" width="1090" height="110" as="geometry" />
+        <mxCell id="n1" value="&lt;b&gt;ポイント&lt;/b&gt;&lt;br&gt;・チェックは probes/ の @register で登録表に載り、Engine はその表から選ぶ。&lt;br&gt;・依存先（例: gateway → external → dns）が FAIL なら、症状を測り直さず SKIP にする。&lt;br&gt;・機器の ping は 1 ソケット・1 スレッドで並行に送るので、30 台でも 1 台とほぼ同じ時間で終わる。&lt;br&gt;・scenario も同じ runner と Engine を通り、出力も write_check_report を共有する。&lt;br&gt;・計測は別スレッドで進み、呼び出し元は CheckProgress を見て、見つかった問題をすぐ画面に出す（report/live.py）。" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fffde7;strokeColor=#c9b458;align=left;verticalAlign=top;spacingLeft=10;spacingTop=6;" vertex="1" parent="1">
+          <mxGeometry x="30" y="450" width="1090" height="126" as="geometry" />
         </mxCell>
         <mxCell id="e0" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#555555;fontSize=10;labelBackgroundColor=#ffffff;exitX=1.000;exitY=0.500;exitDx=0;exitDy=0;entryX=0.000;entryY=0.500;entryDx=0;entryDy=0;" edge="1" parent="1" source="s1" target="s2">
           <mxGeometry relative="1" as="geometry" />
@@ -336,7 +336,10 @@
         <mxCell id="e9" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#555555;fontSize=10;labelBackgroundColor=#ffffff;exitX=1.000;exitY=0.500;exitDx=0;exitDy=0;entryX=0.000;entryY=0.500;entryDx=0;entryDy=0;" edge="1" parent="1" source="s11" target="s12">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e10" value="機器があれば" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#555555;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.500;exitY=1.000;exitDx=0;exitDy=0;entryX=0.500;entryY=0.000;entryDx=0;entryDy=0;" edge="1" parent="1" source="s6" target="s7">
+        <mxCell id="e10" value="機器があれば同時に" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#555555;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.500;exitY=1.000;exitDx=0;exitDy=0;entryX=0.500;entryY=0.000;entryDx=0;entryDy=0;" edge="1" parent="1" source="s3" target="s7">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e13" value="両方が終わったら" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#555555;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.500;exitY=1.000;exitDx=0;exitDy=0;entryX=0.500;entryY=0.000;entryDx=0;entryDy=0;" edge="1" parent="1" source="s6" target="s10">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="e11" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=block;endFill=1;strokeColor=#555555;fontSize=10;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#8c8c8c;exitX=0.769;exitY=1.000;exitDx=0;exitDy=0;entryX=0.500;entryY=0.000;entryDx=0;entryDy=0;" edge="1" parent="1" source="ctx" target="s5">

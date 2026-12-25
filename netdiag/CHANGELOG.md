@@ -4,8 +4,18 @@ All notable changes to the `netdiag` package are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `check` shows each problem as soon as it finds it, before the report. With
+  the default settings, a device that has not answered a ping is named within
+  about two seconds.
+
 ### Fixed
 
+- Ctrl-C ends `check` at once also while it waits for the ARP entry of a device
+  that does not answer. That took up to 8 s.
+- A line break in a device name (Alt+Enter in Excel) becomes a space. It broke
+  the tables in the reports.
 - The `check` DNS test asks the DNS servers in the run's own network
   snapshot. A run longer than 5 seconds, such as `check --count 20`, used to
   read the network settings a second time. If they changed in between, it
@@ -16,6 +26,14 @@ All notable changes to the `netdiag` package are documented in this file.
 
 ### Changed
 
+- `check` tests this PC and the devices at the same time. On a test PC, a check
+  of 20 devices that answer took 2.2 s instead of 4.0 s. A device that does
+  not answer no longer holds up the diagnosis of the others.
+- With `TERM=dumb` there are no colours and no status lines. Such a terminal
+  cannot draw them.
+- `netdiag.runner.run_check` and `netdiag.scenario.run.run_scenario` take one
+  `watch` callback, called with everything known so far. It replaces
+  `progress` and `on_probe`.
 - netdiag reads its command line with the standard library. It used click.
   The options, help pages, usage errors and exit codes are the same as in
   0.6.0. `netdiag.cli.cli` and the commands in it are no longer click

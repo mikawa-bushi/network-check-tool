@@ -419,7 +419,7 @@ def device_from_mapping(
     """
     canon = _canonical(defaults or {})
     canon.update(_canonical(row))
-    name = _cell(canon.get("name"))
+    name = _one_line(canon.get("name"))
     raw_host = _cell(canon.get("host"))
     if not raw_host and name_is_host and "host" not in canon:
         raw_host = name
@@ -436,7 +436,7 @@ def device_from_mapping(
             name=name or host,
             host=host,
             ports=ports,
-            group=_cell(canon.get("group")),
+            group=_one_line(canon.get("group")),
             note=_cell(canon.get("note")),
             mac=parse_mac(canon.get("mac")),
             rtt_warn_ms=_num(canon.get("rtt_warn_ms")),
@@ -766,6 +766,11 @@ def _cell(value: Any) -> str:
     if text.startswith("'") and text[1:2] and text[1:].startswith(_FORMULA_PREFIXES):
         return text[1:]
     return text
+
+
+def _one_line(value: Any) -> str:
+    """A cell that goes into tables: Alt+Enter in Excel puts line breaks in names."""
+    return re.sub(r"\s*[\r\n]+\s*", " ", _cell(value))
 
 
 def devices_to_csv(devices: Iterable[Device]) -> str:

@@ -20,6 +20,7 @@ from ._app import (
     Progress,
     _build_config,
     _split_csv,
+    check_view,
     cli,
     color_wanted,
     echo,
@@ -334,8 +335,7 @@ def check(
             skip=_split_csv(skip),
             jobs=jobs,
             include_host=not no_host,
-            progress=progress,
-            on_probe=progress.checking,
+            watch=check_view(progress, no_color),
         )
     finally:
         progress.done()
