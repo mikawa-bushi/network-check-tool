@@ -17,9 +17,9 @@ import pytest
 from netdiag import netinfo
 from netdiag.cli import main
 from netdiag.cli._app import Progress
-from netdiag.core import CheckResult, Probe, register
+from netdiag.core import CheckResult, Probe, Status, register
 from netdiag.core.probe import _REGISTRY
-from netdiag.diagnosis import Diagnosis
+from netdiag.diagnosis import Diagnosis, Engine
 from netdiag.inventory import Device
 from netdiag.measure.icmp import PingStats
 from netdiag.netinfo import linux
@@ -33,7 +33,7 @@ from netdiag.netinfo.model import (
 )
 from netdiag.report.common import Style
 from netdiag.report.live import check_lines, soak_lines, where_to_look
-from netdiag.runner import CheckProgress, CheckReport
+from netdiag.runner import CheckProgress, CheckReport, DeviceReport
 from netdiag.scenario.loader import Scenario, ScenarioCheck
 from netdiag.scenario.run import run_scenario
 from netdiag.soak import (
@@ -248,6 +248,76 @@ def test_check_puts_what_is_wrong_first():
 
     assert len(check_lines(p, *_plain(rows=3))) == 3
     assert check_lines(p, *_plain(rows=3))[-1].strip() == "and 2 more"
+
+
+def _pinged(answered, groups=""):
+    """A check whose devices A, B, C ... have (answered, lost) so many pings."""
+    hosts = [f"192.0.2.{i}" for i in range(1, len(answered) + 1)]
+    names = [chr(ord("A") + i) for i in range(len(hosts))]
+    groups = groups or " " * len(hosts)
+    p = CheckProgress(
+        [
+            Device(name=n, host=h, group=g.strip())
+            for n, h, g in zip(names, hosts, groups)
+        ]
+    )
+    pinged = [h for h, got in zip(hosts, answered) if got is not None]
+    p.pinging([h if h in pinged else None for h in hosts], pinged)
+    for h, got in zip(hosts, answered):
+        for ok, times in zip((True, False), got or (0, 0)):
+            for _ in range(times):
+                p.outcome(h, ok)
+    return p
+
+
+def _diagnosed(p, i, code, status):
+    path = {"address": p.addresses[i], "interface": "eth0"}
+    results = [
+        CheckResult.ok("route", "on-link", detail=path),
+        CheckResult("reach", status, code, code=code),
+    ]
+    found = Engine().diagnose(results)
+    p.reports[i] = DeviceReport(p.devices[i], found)
+
+
+@pytest.mark.parametrize(
+    "answered, groups, says",
+    [
+        (
+            [(0, 2), (0, 3), (2, 0)],
+            "11 ",
+            "2 devices do not answer ping so far (checking; all 2 of 1; 1 "
+            "other answers)",
+        ),
+        ([(0, 2), (0, 2)], "", "none of the 2 devices answers ping so far (checking)"),
+        ([(0, 2), (0, 2), (0, 1), (2, 0)], "", None),  # C may still answer
+        ([(0, 2), (2, 0), (2, 0)], "", None),  # the line about A says it
+        (
+            [(0, 2), (0, 2), None, (1, 0)],  # C has no address
+            "111 ",
+            "2 devices do not answer ping so far (checking; 1: A, B; 1 other "
+            "answers)",
+        ),
+    ],
+)
+def test_check_soon_says_what_the_silent_devices_share(answered, groups, says):
+    problems = check_lines(_pinged(answered, groups), *_plain())[1:]
+    first = [line for line in problems if not re.match(r"\? [A-Z] \(", line)]
+    assert first == ([f"? {says}"] if says else [])
+    assert problems[: len(first)] == first
+
+
+def test_check_says_what_to_check_only_once_every_device_is_diagnosed():
+    p = _pinged([(0, 10), (0, 10), (10, 0)])
+    _diagnosed(p, 0, "reach.no_arp", Status.FAIL)
+    _diagnosed(p, 2, "reach.ok", Status.OK)
+    # A is off for sure, but B may only ignore ping.
+    assert "check the switch" not in "\n".join(check_lines(p, *_plain()))
+    _diagnosed(p, 1, "reach.no_arp", Status.FAIL)
+    assert check_lines(p, *_plain())[1] == (
+        "✘ 2 devices do not answer: check the switch, cabling or power they "
+        "share (A, B; 1 other answers)"
+    )
 
 
 def test_check_shows_problems_while_it_runs_and_only_the_report_after(

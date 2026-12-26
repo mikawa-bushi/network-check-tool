@@ -44,6 +44,7 @@ introduction (in Japanese) see the [README](../README.md).
   being measured as a competing failure; the lowest failing probe is the root
   cause. The cause probe's `advice()` turns the evidence into a plain-language
   explanation and numbered next steps (with the real addresses and names).
+  `scope.py` compares the devices and says where to look first.
 - **`runner.py`** runs one complete check. The host sweep and the devices run at
   the same time: one ping sweep for all devices with ARP read before and after,
   then a `route → reach → ports` diagnosis per device (in parallel). A final look
@@ -78,13 +79,52 @@ reachability or DNS is expected, and a missing default gateway is normal.
 
 | Probe | What it decides |
 |---|---|
-| `route` | Is the device in one of this PC's subnets (which NIC), behind a gateway, or unreachable by design (**subnet mismatch** — with the address range to configure)? Also: link-down NIC for that subnet, the PC's own address, network/broadcast addresses, overlapping NICs, unresolvable names |
+| `route` | Is the device in one of this PC's subnets (which NIC), behind a gateway, or unreachable by design (**subnet mismatch** — with the address range to configure)? Also: link-down NIC for that subnet, a wired NIC with neither a link nor an address, the PC's own address, network/broadcast addresses, overlapping NICs, unresolvable names |
 | `reach` | Ping statistics (loss with a 95 % upper bound, median/p95/max, jitter) plus **fresh ARP evidence**: no ARP answer = powered off / miswired / wrong IP; ARP answer without ping = alive but ICMP disabled. Duplicate replies or a MAC different from the device list = IP conflict or replaced device. Per-device `rtt_warn_ms` / `loss_warn_pct` |
 | `ports` | Each listed TCP port: open, closed (alive, nothing listening) or no answer; flaky ports. With no sign of life at all (no ping, no ARP, no TCP answer) the verdict is "no response", not "port blocked". Open ports settle a device that merely ignores ping |
 
 ARP evidence counts only if it is fresh: an entry that appeared during the test,
 or one Linux reports as confirmed within the test window. A cache entry left over
 from before proves nothing — the device may have died seconds ago.
+
+### Where to look first
+
+One device that does not answer has a problem of its own. Several that do not,
+while others do, point at what these share. So `check` compares the devices and
+puts the result right under its verdict, one line for each problem:
+
+```text
+✘ Result: Problem — 3 of 6 devices failing (PLC-1, HMI-1, ROBOT-1)
+  → 3 devices do not answer: check the switch, cabling or power they share (all 3 of Line 1; 3 others answer)
+```
+
+The way to a device starts at a NIC of this PC and may lead through a router. An
+answer clears the part of the way it came along, and no other: a server that
+answers over Wi-Fi says nothing about the cable to the line. The line names the
+first part that no answer clears.
+
+| What does not answer | What to check first |
+|---|---|
+| One device | That device: its power, cable and switch port |
+| Several devices | The switch, cabling or power they share |
+| Everything behind one router | That router and what is behind it |
+| Everything on one NIC, and its gateway | This PC's cable and IP settings, or the switch or router they all share |
+| Devices behind a NIC that has no link | The cable of that NIC and the switch port |
+| Devices in another subnet than this PC | This PC's IP settings, the gateway and the path past it. If the gateway does lead to something that answers, that path comes first |
+
+Many PCs drop the address of a NIC that loses its link. The devices behind it
+then seem to be in another subnet. So for these devices the line also names every
+wired NIC that has neither a link nor an address, and puts its cable first. On
+macOS it does so only if no wired NIC has a link, because a Mac lists its
+Thunderbolt ports as wired NICs too.
+
+Packet loss is compared in the same way, but only a device or gateway that
+answered every ping clears the way. A device that could not be measured counts
+for neither side. When a single device is silent and nothing else on its NIC
+answers, there is no such line: the device and this PC are equally suspect.
+
+Under "Diagnosis and next steps", devices with the same cause and the same next
+steps are listed together, with the steps once.
 
 ## Command reference
 
@@ -124,10 +164,12 @@ Japanese), `-v/--verbose`, `--log-file`. `python -m netdiag` works where the
 
 While `check` runs, the terminal shows what it is doing and each problem as soon
 as it is found. With the default settings, a device that has not answered a ping
-is named within about two seconds. That line is not a verdict yet: some devices
-never answer ping. The report at the end replaces these lines. On Linux, a
-silent device can take 8 s more, until the system has finished asking for it by
-ARP. The other devices do not wait for it.
+is named within about two seconds. If there are several, one more line says which
+are silent together. These lines are not a verdict yet: some devices never answer
+ping. The report at the end replaces them. On Linux, a silent device can take 8 s
+more, until the system has finished asking for it by ARP. Its listed ports are
+tried meanwhile. One that accepts or refuses a connection shows that the device
+is there and ends the wait. The other devices do not wait for it.
 
 Exit codes. 3, 4, 5 and 130 mean the same for every command. `ping` follows
 the table (2: some replies lost). `snapshot diff` uses 2 for "changed", `soak`
@@ -146,10 +188,13 @@ defines its own 1 and 2, and `peer test` its own 1; their sections say how:
 ### Machine-readable output
 
 `--format json` returns `status`, `exit_code`, `host` (results + hypotheses),
-`devices[]` (device, status, diagnosis) and `device_counts`. Every result has a
-stable English `code` (`route.no_route`, `reach.no_arp`, `ports.closed`,
-`ipconfig.overlap`, `link.half_duplex`, …); match on codes, not on the
-localised `summary`.
+`devices[]` (device, status, diagnosis), `device_counts` and `where_to_look[]`.
+Every result has a stable English `code` (`route.no_route`, `reach.no_arp`,
+`ports.closed`, `ipconfig.overlap`, `link.half_duplex`, …); match on codes, not
+on the localised `summary`. An entry of `where_to_look[]` has the `code`
+`devices.silent`, `devices.loss`, `devices.other_subnet` or `devices.link_down`,
+the `place` to look at (`device`, `shared`, `router` or `this_pc`) and the
+`devices` that have the problem.
 
 ## Intermittent drops (`netdiag soak`)
 

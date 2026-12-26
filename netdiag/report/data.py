@@ -5,9 +5,11 @@ from __future__ import annotations
 import csv
 import io
 import json
-from typing import Any, Dict, List
+import re
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Tuple
 
-from ..diagnosis import Diagnosis
+from ..diagnosis import Diagnosis, Hypothesis
 from ..diagnosis.rules import runbook_steps
 from ..i18n import tr
 from ..inventory import excel_safe
@@ -16,6 +18,51 @@ from ..inventory import excel_safe
 def hypothesis_runbook(h) -> List[str]:
     """A hypothesis' contextual steps, falling back to the probe's generic ones."""
     return list(getattr(h, "runbook", None) or runbook_steps(h.cause))
+
+
+@dataclass
+class Cause:
+    """One cause and all it was found on, with the next steps they share."""
+
+    found: List[Tuple[str, Hypothesis]]  # (this PC or a device, its diagnosis)
+    steps: List[str]
+
+    @property
+    def consequences(self) -> List[str]:
+        return list(dict.fromkeys(c for _s, h in self.found for c in h.consequences))
+
+
+def causes(report) -> List[Cause]:
+    """What was found on this PC, then on the devices, in the order of the list.
+
+    Devices with the same cause and the same next steps are one entry: twenty
+    devices without power need the steps once.
+    """
+    out = [
+        Cause([(tr("このPC", "This PC"), h)], hypothesis_runbook(h))
+        for h in report.host.hypotheses
+    ]
+    same: Dict[Tuple[str, ...], Cause] = {}
+    for dr in report.devices:
+        for h in dr.diagnosis.hypotheses if dr.diagnosis is not None else []:
+            steps = hypothesis_runbook(h)
+            shared = [_for_any_device(s, dr.measurement.address) for s in steps]
+            key = (h.code or h.cause, h.confidence, *shared)
+            if key in same:
+                same[key].steps = shared
+            else:
+                same[key] = Cause([], steps)
+                out.append(same[key])
+            same[key].found.append((dr.device.label, h))
+    return out
+
+
+def _for_any_device(step: str, address: Optional[str]) -> str:
+    """*step* with a placeholder for the address of the device it was made for."""
+    if not address:
+        return step
+    whole = rf"(?<![0-9A-Za-z.:]){re.escape(address)}(?![0-9A-Za-z:]|\.[0-9])"
+    return re.sub(whole, tr("<機器IP>", "<device-ip>"), step)
 
 
 def diagnosis_to_dict(diag: Diagnosis) -> Dict[str, Any]:

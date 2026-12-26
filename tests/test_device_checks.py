@@ -20,6 +20,7 @@ from netdiag.measure import PingStats
 from netdiag.measure.tcp import PortCheck
 from netdiag.netinfo.model import (
     KIND_ETHERNET,
+    KIND_WIFI,
     Address,
     HostNetwork,
     Interface,
@@ -41,7 +42,7 @@ def _eth(name="eth0", ip="192.0.2.100", prefix=24, up=True, arp=True):
         kind=KIND_ETHERNET,
         up=up,
         arp=arp,
-        addresses=[Address(ip, prefix)],
+        addresses=[Address(ip, prefix)] if ip else [],
         stats=LinkStats(rx_packets=10, tx_packets=10, rx_errors=0),
     )
 
@@ -94,7 +95,41 @@ def line(monkeypatch):
         return stats
 
     monkeypatch.setattr(runner_mod, "ping_many", ping_many)
+    monkeypatch.setattr(device_probes, "tcp_check_many", _ports("filtered"))
     return state
+
+
+def _ports(state, after_s=0.0, checked=None):
+    """A line whose ports are all in *state*, known after so many seconds.
+
+    Every (address, port) that is checked goes into the list *checked*.
+    """
+
+    def tcp_check_many(pairs, attempts=2, **kw):
+        time.sleep(after_s)
+        found = {}
+        for h, p in pairs:
+            if checked is not None:
+                checked.append((h, p))
+            found[h, p] = PortCheck(host=h, port=p, attempts=attempts, state=state)
+            if state == "open":
+                found[h, p].times_ms = [0.4] * attempts
+        return found
+
+    return tcp_check_many
+
+
+def _mute(checks):
+    """Ports that never answer: a check of them ends only when it is told to."""
+
+    def tcp_check_many(pairs, stop, **kw):
+        checks.append(pairs)
+        give_up = time.monotonic() + 20
+        while not stop() and time.monotonic() < give_up:
+            time.sleep(0.02)
+        return _ports("filtered")(pairs)
+
+    return tcp_check_many
 
 
 def _check(devices, **kw):
@@ -182,17 +217,6 @@ def test_host_checks_keep_their_own_ping_count(line):
 # ----------------------------------------------------------------- the run
 
 
-def _no_port_answers(after_s):
-    def tcp_check_many(pairs, **kw):
-        time.sleep(after_s)
-        return {
-            (h, p): PortCheck(host=h, port=p, attempts=2, state="filtered")
-            for h, p in pairs
-        }
-
-    return tcp_check_many
-
-
 def test_the_devices_are_checked_while_this_pc_is(line, monkeypatch):
     both = threading.Barrier(2, timeout=10)
     ping_many = runner_mod.ping_many
@@ -227,7 +251,7 @@ def test_the_devices_are_checked_while_this_pc_is(line, monkeypatch):
 def test_silent_devices_are_named_early_and_hold_up_no_other(
     line, monkeypatch, waiting_for
 ):
-    monkeypatch.setattr(device_probes, "tcp_check_many", _no_port_answers(0.8))
+    monkeypatch.setattr(device_probes, "tcp_check_many", _ports("filtered", 0.8))
     silent = [f"192.0.2.{i}" for i in range(1, runner_mod.DEVICE_WORKERS + 1)]
     for ip in silent:
         asked = Neighbor(ip, mac=MAC, state="delay")
@@ -246,6 +270,8 @@ def test_silent_devices_are_named_early_and_hold_up_no_other(
     )
     assert [
         "… 1 of 17 devices diagnosed",
+        "? 16 devices do not answer ping so far (checking; 192.0.2.1, 192.0.2.2, "
+        "192.0.2.3, 192.0.2.4, 192.0.2.5 and 11 more; 1 other answers)",
         *(f"? {ip} — no ping reply so far (checking)" for ip in silent),
     ] in screens
     assert [d.device.host for d in rep.devices] == [*silent, "192.0.2.99"]
@@ -278,15 +304,13 @@ def test_ctrl_c_ends_a_check_and_its_pings(line, monkeypatch):
     assert told_to_stop == [True]
 
 
-def test_ctrl_c_does_not_wait_for_arp_or_start_the_port_check(line, monkeypatch):
+def test_ctrl_c_does_not_wait_for_arp_or_for_a_port(line, monkeypatch):
     line["arp"]["192.0.2.39"] = [Neighbor("192.0.2.39", mac=MAC, state="delay")]
-    ports = []
-    monkeypatch.setattr(
-        device_probes, "tcp_check_many", lambda *a, **kw: ports.append(a) or []
-    )
+    checks = []
+    monkeypatch.setattr(device_probes, "tcp_check_many", _mute(checks))
 
     def ctrl_c_once_silent(progress):
-        if progress.lost.get("192.0.2.39") == 10:
+        if checks:
             raise KeyboardInterrupt
 
     began = time.monotonic()
@@ -296,7 +320,7 @@ def test_ctrl_c_does_not_wait_for_arp_or_start_the_port_check(line, monkeypatch)
             watch=ctrl_c_once_silent,
         )
     assert time.monotonic() - began < 1.5
-    assert ports == []
+    assert checks == [[("192.0.2.39", 502)]]  # and none was started after that
 
 
 # ------------------------------------------------------------------- route
@@ -319,6 +343,117 @@ def test_a_silent_device_only_the_default_gateway_leads_to_is_a_subnet_mismatch(
     assert "reach" in diag.primary.consequences
     assert "subnet mismatch" in diag.results_by_name()["route"].summary
     assert any("198.51.100.x/24" in s for s in diag.primary.runbook)
+
+
+@pytest.mark.parametrize("answers", ["ping", "a port"])
+def test_a_silent_device_is_not_in_another_subnet_when_its_neighbour_answers(
+    line, monkeypatch, answers
+):
+    """An office PC checks a line behind its router, and one device is off."""
+    _with_default_gateway(line)
+    line["hn"].interfaces.append(_eth("eth1", ip=None, up=False))
+    up = Device(name="PLC-0", host="198.51.100.40")
+    if answers == "ping":
+        line["replies"][up.host] = _ping(up.host, 10)
+    else:  # the router lets no ping through
+        up.ports = [502]
+        monkeypatch.setattr(device_probes, "tcp_check_many", _ports("open", 0.2))
+    rep = _check(
+        [
+            up,
+            Device(name="PLC-1", host="198.51.100.41"),
+            Device(name="PLC-2", host="203.0.113.41"),
+        ]
+    )
+    assert _codes(rep, 1) == {"route": "route.via_default", "reach": "reach.no_reply"}
+    assert _codes(rep, 2)["route"] == "route.default_only"  # nothing answers there
+    assert [s.summary for s in rep.where_to_look] == [
+        "PLC-1 does not answer: check its power, cable and switch port (1 other "
+        "answers)",
+        "PLC-2 is in another subnet than this PC, and there is no link on eth1: "
+        "check the cable there first, then the path past the gateway, or this PC's "
+        "IP settings (1 other answers)",
+    ]
+
+
+def test_a_routed_device_needs_a_link_on_the_nic_to_the_router(line):
+    _with_default_gateway(line)
+    line["hn"].interfaces = [_eth(up=False), _eth("eth1", "198.51.100.100")]
+    rep = _check([Device(name="PLC", host="203.0.113.39")])
+    assert _codes(rep) == {"route": "route.link_down", "reach": "reach.not_evaluated"}
+    assert [s.summary for s in rep.where_to_look] == [
+        "this PC's eth0 has no link: check its cable and the switch port (PLC)"
+    ]
+
+
+def test_devices_behind_a_nic_without_a_link_are_not_pinged(line):
+    """No answer can come, and waiting for one would delay the report by 2 s."""
+    _with_default_gateway(line)
+    line["hn"].interfaces = [_eth(up=False), _eth("eth1", "198.51.100.100")]
+    hosts = ["192.0.2.39", "203.0.113.39", "198.51.100.39"]
+    rep = _check([Device(name=h, host=h) for h in hosts])
+    assert [_codes(rep, i)["route"] for i in range(3)] == [
+        "route.link_down",
+        "route.link_down",
+        "route.on_link",
+    ]
+    assert line["pinged"] == ["198.51.100.39"]
+
+
+def test_a_nic_that_lost_its_address_with_its_link_is_named(line):
+    """The cable to the line is out, and this PC is still on the office Wi-Fi."""
+    wifi = _eth("wlan0", "198.51.100.100")
+    wifi.kind = KIND_WIFI
+    line["hn"].interfaces = [_eth(ip=None, up=False), wifi]
+    line["hn"].routes = [Route("0.0.0.0/0", gateway="198.51.100.1", interface="wlan0")]
+    rep = _check([Device(name="PLC", host="192.0.2.39")])
+    assert [s.summary for s in rep.where_to_look] == [
+        "PLC is in another subnet than this PC, and there is no link on eth0: check "
+        "the cable there first, then this PC's IP settings, the gateway and the path "
+        "past it"
+    ]
+    cause = rep.devices[0].diagnosis.primary
+    assert cause.code == "route.default_only"
+    assert "no link on eth0, or an IP settings mismatch" in cause.summary
+    assert "check the cable first" in cause.runbook[0]
+
+
+@pytest.mark.parametrize(
+    "link, says",
+    [
+        (True, "none of the 2 devices on eth0 answers: check this PC's cable"),
+        (False, "this PC's eth0 has no link: check its cable"),
+    ],
+)
+def test_an_answer_on_another_nic_does_not_clear_the_cable_to_the_line(
+    line, link, says
+):
+    line["hn"].interfaces = [_eth(up=link), _eth("eth1", "198.51.100.100")]
+    line["replies"]["198.51.100.5"] = _ping("198.51.100.5", 10)
+    rep = _check(
+        [
+            Device(name="PLC-1", host="192.0.2.1"),
+            Device(name="PLC-2", host="192.0.2.2"),
+            Device(name="Server", host="198.51.100.5"),
+        ]
+    )
+    (look,) = rep.where_to_look
+    assert look.summary.startswith(says)
+
+
+def test_a_reply_from_this_pcs_own_network_says_nothing_about_the_gateway(line):
+    """The mask is too long: the other half of the line seems to be elsewhere."""
+    _with_default_gateway(line)
+    line["hn"].interfaces[0].addresses = [Address("192.0.2.100", 25)]
+    line["replies"]["192.0.2.39"] = _ping("192.0.2.39", 10)
+    rep = _check(
+        [
+            Device(name="PLC-1", host="192.0.2.39"),
+            Device(name="PLC-2", host="192.0.2.139"),
+        ]
+    )
+    assert _codes(rep, 0)["route"] == "route.on_link"
+    assert _codes(rep, 1)["route"] == "route.default_only"
 
 
 def test_a_routed_device_that_answers_keeps_its_route(line):
@@ -407,6 +542,123 @@ def test_an_arp_entry_being_verified_is_waited_for(line):
     assert _codes(rep)["reach"] == "reach.icmp_blocked"
 
 
+@pytest.mark.parametrize(
+    "state, reach, ports, status",
+    [
+        ("open", "reach.icmp_silent_ports_ok", "ports.ok", Status.OK),
+        ("closed", "reach.icmp_blocked", "ports.closed", Status.FAIL),
+    ],
+)
+def test_a_port_that_answers_shows_a_device_is_there_before_arp_does(
+    line, monkeypatch, state, reach, ports, status
+):
+    checked = []
+    monkeypatch.setattr(device_probes, "tcp_check_many", _ports(state, checked=checked))
+    line["arp"]["192.0.2.39"] = [Neighbor("192.0.2.39", mac=MAC, state="delay")]
+    began = time.monotonic()
+    rep = _check([Device(name="HMI", host="192.0.2.39", ports=[5900])])
+    assert time.monotonic() - began < 1.5  # ARP would have taken 8 s
+    assert _codes(rep) == {"route": "route.on_link", "reach": reach, "ports": ports}
+    assert rep.devices[0].status == status
+    assert rep.devices[0].result("reach").detail["l2"] == "present"
+    # Once: a PLC may take one connection at a time, and refuse the next.
+    assert checked == [("192.0.2.39", 5900)]
+
+
+def test_the_ports_of_many_silent_devices_are_tried_side_by_side(line, monkeypatch):
+    monkeypatch.setattr(device_probes, "tcp_check_many", _ports("open", 0.3))
+    hmis = [f"192.0.2.{i}" for i in range(1, 21)]
+    for ip in hmis:
+        line["arp"][ip] = [Neighbor(ip, mac=MAC, state="delay")]
+    began = time.monotonic()
+    rep = _check([Device(name=ip, host=ip, ports=[5900]) for ip in hmis])
+    assert time.monotonic() - began < 3
+    assert rep.status == Status.OK
+
+
+def test_a_port_that_answers_speaks_for_every_row_with_that_address(line, monkeypatch):
+    monkeypatch.setattr(device_probes, "tcp_check_many", _ports("open"))
+    line["arp"]["192.0.2.39"] = [Neighbor("192.0.2.39", mac=MAC, state="delay")]
+    rep = _check(
+        [
+            Device(name="HMI", host="192.0.2.39"),
+            Device(name="HMI screen", host="192.0.2.39", ports=[5900]),
+        ]
+    )
+    assert _codes(rep, 0)["reach"] == "reach.icmp_blocked"
+    assert "it answers TCP" in rep.devices[0].result("reach").summary
+    assert _codes(rep, 1)["reach"] == "reach.icmp_silent_ports_ok"
+
+
+@pytest.mark.parametrize(
+    "arp, codes",
+    [
+        (
+            Neighbor("192.0.2.39", state="failed"),
+            {"reach": "reach.no_arp", "ports": "ports.not_evaluated"},
+        ),
+        (
+            Neighbor("192.0.2.39", mac=MAC, state="reachable", confirmed_age=0.0),
+            {"reach": "reach.icmp_blocked", "ports": "ports.no_answer"},
+        ),
+    ],
+)
+def test_arp_still_decides_when_no_port_answers(line, monkeypatch, arp, codes):
+    checked = []
+    monkeypatch.setattr(
+        device_probes, "tcp_check_many", _ports("filtered", checked=checked)
+    )
+    asked = Neighbor("192.0.2.39", mac=MAC, state="delay")
+    line["arp"]["192.0.2.39"] = [asked, asked, arp]
+    rep = _check([Device(name="PLC", host="192.0.2.39", ports=[502])])
+    assert _codes(rep) == {"route": "route.on_link", **codes}
+    assert checked == [("192.0.2.39", 502)]
+
+
+def test_the_ports_of_a_device_that_arp_calls_absent_hold_nothing_up(line, monkeypatch):
+    checks = []
+    monkeypatch.setattr(device_probes, "tcp_check_many", _mute(checks))
+    asked = Neighbor("192.0.2.39", mac=MAC, state="delay")
+    line["arp"]["192.0.2.39"] = [asked, asked, Neighbor("192.0.2.39", state="failed")]
+    began = time.monotonic()
+    rep = _check([Device(name="PLC", host="192.0.2.39", ports=[502])])
+    assert time.monotonic() - began < 3
+    assert _codes(rep)["reach"] == "reach.no_arp"
+    assert len(checks) == 1
+
+
+def test_a_slow_port_of_a_device_that_arp_calls_present_is_waited_for(
+    line, monkeypatch
+):
+    def tcp_check_many(pairs, stop, **kw):
+        opens = time.monotonic() + 1.0
+        while time.monotonic() < opens:
+            if stop():
+                return _ports("filtered")(pairs)
+            time.sleep(0.02)
+        return _ports("open")(pairs)
+
+    monkeypatch.setattr(device_probes, "tcp_check_many", tcp_check_many)
+    line["arp"]["192.0.2.39"] = [
+        Neighbor("192.0.2.39", mac=MAC, state="delay"),
+        Neighbor("192.0.2.39", mac=MAC, state="reachable", confirmed_age=0.0),
+    ]
+    rep = _check([Device(name="HMI", host="192.0.2.39", ports=[5900])])
+    assert _codes(rep)["ports"] == "ports.ok"
+
+
+def test_a_port_that_answers_from_another_mac_is_not_the_registered_device(
+    line, monkeypatch
+):
+    monkeypatch.setattr(device_probes, "tcp_check_many", _ports("open"))
+    line["arp"]["192.0.2.39"] = [
+        Neighbor("192.0.2.39", mac=MAC, state="delay"),  # the one it replaced
+        Neighbor("192.0.2.39", mac="00:00:5e:00:53:99", state="reachable"),
+    ]
+    rep = _check([Device(name="PLC", host="192.0.2.39", ports=[502], mac=MAC)])
+    assert _codes(rep)["reach"] == "reach.mac_mismatch"
+
+
 def test_a_present_device_is_not_called_dead_because_others_took_long(
     line, monkeypatch
 ):
@@ -416,7 +668,7 @@ def test_a_present_device_is_not_called_dead_because_others_took_long(
             return Neighbor(ip, mac=MAC, state="delay", confirmed_age=30)
         return Neighbor(ip, mac=MAC, state="reachable", confirmed_age=age)
 
-    monkeypatch.setattr(device_probes, "tcp_check_many", _no_port_answers(1.2))
+    monkeypatch.setattr(device_probes, "tcp_check_many", _ports("filtered", 1.2))
     slow = [f"192.0.2.{i}" for i in range(1, 2 * runner_mod.DEVICE_WORKERS + 1)]
     line["replies"] = {ip: _ping(ip, 10) for ip in slow}
     now = time.monotonic()

@@ -5,6 +5,8 @@ import csv
 import io
 import json
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -225,6 +227,22 @@ def test_the_vendor_table_reads_makers_not_postcodes(tmp_path, monkeypatch):
     assert oui.lookup("0030.de00.0001") == "WAGO Kontakttechnik GmbH"
     assert oui.lookup("0:30:de:0:0:1") == "WAGO Kontakttechnik GmbH"
     assert oui.lookup("70:b3:d5:12:34:56") is None  # an MA-S block: maker unknown
+
+
+def test_devices_that_are_diagnosed_together_read_the_vendor_table_once(monkeypatch):
+    reads = []
+
+    def read_text(self, **kw):
+        reads.append(self)
+        time.sleep(0.1)  # the others ask meanwhile
+        return IEEE_OUI
+
+    monkeypatch.setattr(oui, "database_path", lambda: "oui.txt")
+    monkeypatch.setattr(oui.Path, "read_text", read_text)
+    with ThreadPoolExecutor(8) as pool:
+        found = list(pool.map(oui.lookup, ["00:30:de:00:00:01"] * 8))
+    assert found == ["WAGO Kontakttechnik GmbH"] * 8
+    assert len(reads) == 1
 
 
 def test_an_all_zero_mac_has_no_vendor(sweep, tmp_path, monkeypatch, capsys):

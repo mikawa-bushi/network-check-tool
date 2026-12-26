@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from ..core.util import os_name
 from ..i18n import tr
@@ -38,6 +38,12 @@ def ping_settings(ctx_get) -> Dict[str, Any]:
         "timeout": float(ctx_get("ping_timeout") or 1.0),
         "stop": ctx_get("_stop"),
     }
+
+
+def stop_asked(ctx_get) -> Callable[[], bool]:
+    """Tells a TCP check whether Ctrl-C has ended the run it belongs to."""
+    stop = ctx_get("_stop")
+    return stop.is_set if stop is not None else lambda: False
 
 
 def fmt_ms(v: Optional[float]) -> str:

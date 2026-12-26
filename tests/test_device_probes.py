@@ -166,6 +166,8 @@ def test_intermittent_loss_and_custom_rtt_limit():
         _tgt(loss_warn_pct=20), ping=_ping(9)
     )  # 10 % loss within the device's tolerance
     assert ok.healthy
+    both = _run(_tgt(loss_warn_pct=20, rtt_warn_ms=2), ping=_ping(9, rtt=5.0))
+    assert both.primary.code == "reach.latency"  # the loss is accepted
 
 
 def test_unmeasurable_ping_is_not_a_device_fault():

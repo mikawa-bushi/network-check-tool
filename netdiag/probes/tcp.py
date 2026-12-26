@@ -13,7 +13,7 @@ from ..i18n import Text, tr
 from ..inventory import InventoryError, normalize_host, parse_ports
 from ..measure import tcp_check_many
 from ..measure.icmp import _literal_family
-from ._common import fmt_ms
+from ._common import fmt_ms, stop_asked
 
 
 def parse_target(spec: str) -> List[Tuple[str, int]]:
@@ -119,6 +119,7 @@ class TcpProbe(Probe):
             pairs,
             attempts=int(ctx.get("tcp_attempts", 2)),
             timeout=float(ctx.get("tcp_timeout", 3.0)),
+            stop=stop_asked(ctx.get),
         )
         rows = []
         for (host, port), pc in results.items():

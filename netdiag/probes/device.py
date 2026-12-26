@@ -24,16 +24,22 @@ from __future__ import annotations
 
 import ipaddress
 import time
-from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional
 
 from ..core import CheckResult, Context, Probe, register
 from ..i18n import Text, tr
 from ..inventory import SERVICE_NAMES
-from ..measure import PingStats, ping, tcp_check_many
+from ..measure import PingStats, PortCheck, ping, tcp_check_many
 from ..measure.icmp import _literal_family, _resolve_v4
 from ..netinfo import model as nm
-from ._common import classify_latency, fmt_ms, ping_settings, ping_summary
+from ._common import (
+    classify_latency,
+    fmt_ms,
+    ping_settings,
+    ping_summary,
+    stop_asked,
+)
 
 
 @dataclass(frozen=True)
@@ -41,7 +47,8 @@ class DeviceEvidence:
     """What the device runner measured for one device before its probes ran.
 
     ``address`` is None when the host did not resolve. ``ping`` is None when
-    the device was not pinged because its route already fails.
+    the device was not pinged because its route already fails. ``ports`` is
+    empty unless they were checked before the probes ran.
     """
 
     address: Optional[str]
@@ -49,6 +56,7 @@ class DeviceEvidence:
     ping_window: float = 0.0
     neighbor_before: Optional[nm.Neighbor] = None
     neighbor_after: Optional[nm.Neighbor] = None
+    ports: Mapping[int, PortCheck] = field(default_factory=dict)
 
 
 def evidence(ctx: Context) -> Optional[DeviceEvidence]:
@@ -93,6 +101,19 @@ def l2_evidence(
     if after.state == nm.NEIGH_REACHABLE and before.state != nm.NEIGH_REACHABLE:
         return "present"
     return "unknown"
+
+
+def check_ports(
+    ctx_get, ip: str, ports: Iterable[int], stop: Callable[[], bool]
+) -> Dict[int, PortCheck]:
+    """Connect to a device's *ports*, as the settings (``ctx.get``) say."""
+    found = tcp_check_many(
+        [(ip, p) for p in ports],
+        attempts=int(ctx_get("tcp_attempts", 2)),
+        timeout=float(ctx_get("tcp_timeout", 2.0)),
+        stop=stop,
+    )
+    return {port: r for (_ip, port), r in found.items()}
 
 
 def _default_route_only(hn: nm.HostNetwork, ip: str) -> bool:
@@ -210,18 +231,19 @@ class RouteProbe(Probe):
                 code="route.loopback",
             )
 
+        if dec.no_link:
+            nic = detail["interface"]
+            return CheckResult.fail(
+                self.name,
+                tr(
+                    f"経路のNIC『{nic}』がリンクダウン（ケーブル/スイッチを確認）",
+                    f"the NIC '{nic}' towards the device has no link (check cable/switch)",
+                ),
+                detail=detail,
+                code="route.link_down",
+            )
         if dec.on_link and dec.interface is not None:
             iface, addr = dec.interface, dec.address
-            if not iface.up:
-                return CheckResult.fail(
-                    self.name,
-                    tr(
-                        f"経路のNIC『{iface.name}』がリンクダウン（ケーブル/スイッチを確認）",
-                        f"the NIC '{iface.name}' for this subnet has no link (check cable/switch)",
-                    ),
-                    detail=detail,
-                    code="route.link_down",
-                )
             # The OS picks among NICs only for an equally specific subnet on an
             # up link; a longer prefix or a link-down NIC leaves no choice.
             others = [
@@ -252,10 +274,15 @@ class RouteProbe(Probe):
         local = ", ".join(
             a.cidr for i in hn.lan_interfaces() for a in i.usable_ipv4
         ) or tr("なし", "none")
+        elsewhere = {
+            **detail,
+            "local_networks": local,
+            "unplugged": [i.name for i in hn.unplugged()],
+        }
         if dec.gateway:
             # The route to the internet, not one to this device. A routed
             # device answers through it and a device in another subnet on this
-            # line does not; the device runner settles which (reconcile_device).
+            # line does not; the device runner settles which (settle_routes).
             default_only = _default_route_only(hn, ip)
             return CheckResult.ok(
                 self.name,
@@ -263,7 +290,7 @@ class RouteProbe(Probe):
                     f"別サブネット — ゲートウェイ {dec.gateway} 経由",
                     f"routed via gateway {dec.gateway}",
                 ),
-                detail={**detail, "local_networks": local} if default_only else detail,
+                detail=elsewhere if default_only else detail,
                 code="route.via_default" if default_only else "route.via_gateway",
             )
         return CheckResult.fail(
@@ -272,7 +299,7 @@ class RouteProbe(Probe):
                 f"このPCのネットワーク（{local}）に含まれず、ゲートウェイもありません — サブネット不一致",
                 f"not in this PC's subnets ({local}) and no gateway — subnet mismatch",
             ),
-            detail={**detail, "local_networks": local},
+            detail=elsewhere,
             code="route.no_route",
         )
 
@@ -286,12 +313,29 @@ class RouteProbe(Probe):
                 example = f"{'.'.join(str(net24.network_address).split('.')[:3])}.x/24"
             except ValueError:
                 example = tr("機器と同じネットワーク", "the device's subnet")
+            why = tr("IP設定の不一致", "IP settings mismatch")
+            cable = []
+            if d["unplugged"]:
+                nics = ", ".join(d["unplugged"])
+                why = tr(
+                    f"{nics} のリンクダウンか、IP設定の不一致",
+                    f"no link on {nics}, or an IP settings mismatch",
+                )
+                cable = [
+                    tr(
+                        f"{nics} がリンクしていません。機器がその先にあるなら、まずケーブルを確認する"
+                        "（リンクが切れるとIPアドレスも外れるPCが多い）",
+                        f"There is no link on {nics}. If the device is behind it, check the "
+                        "cable first (many PCs drop the address of a NIC that loses its link)",
+                    )
+                ]
             return (
                 tr(
-                    f"このPCは {ip} と同じネットワークにいません（IP設定の不一致）。",
-                    f"This PC is not in the same subnet as {ip} (IP settings mismatch).",
+                    f"このPCは {ip} と同じネットワークにいません（{why}）。",
+                    f"This PC is not in the same subnet as {ip} ({why}).",
                 ),
-                [
+                cable
+                + [
                     tr(
                         f"PCのIPを {example} の未使用番号に設定する（サブネットマスクは機器と同じに。多くは 255.255.255.0）",
                         f"Give the PC an unused address in {example} (same mask as the device, usually 255.255.255.0)",
@@ -408,6 +452,9 @@ class ReachProbe(Probe):
                 code="reach.unmeasured",
             )
         l2 = l2_evidence(before, after, window) if arp else "n/a"
+        answers = "ARP"
+        if ev is not None and any(r.answered for r in ev.ports.values()):
+            l2, answers = "present", "TCP"
         mac = after.mac if after is not None and after.mac else None
 
         from .. import oui
@@ -463,8 +510,8 @@ class ReachProbe(Probe):
                 return CheckResult.warn(
                     self.name,
                     tr(
-                        f"pingに応答しませんが、ARPには応答（機器は存在）—{mac_txt} ICMP無効/フィルタの可能性",
-                        f"no ping reply, but it answers ARP (device is present) —{mac_txt} ICMP disabled/filtered?",
+                        f"pingに応答しませんが、{answers}には応答（機器は存在）—{mac_txt} ICMP無効/フィルタの可能性",
+                        f"no ping reply, but it answers {answers} (device is present) —{mac_txt} ICMP disabled/filtered?",
                     ),
                     metrics=metrics,
                     detail=detail,
@@ -506,7 +553,8 @@ class ReachProbe(Probe):
 
         problems: List[str] = []
         loss_limit = t.get("loss_warn_pct")
-        if st.lost and (loss_limit is None or st.loss_pct > float(loss_limit)):
+        lossy = st.lost and (loss_limit is None or st.loss_pct > float(loss_limit))
+        if lossy:
             problems.append(
                 tr(
                     "パケットロスあり（断続的な通信断）",
@@ -532,7 +580,7 @@ class ReachProbe(Probe):
                 f"{'; '.join(problems)} — {ping_summary(st)}{mac_txt}",
                 metrics=metrics,
                 detail=detail,
-                code="reach.loss" if st.lost else "reach.latency",
+                code="reach.loss" if lossy else "reach.latency",
             )
         return CheckResult.ok(
             self.name,
@@ -683,13 +731,12 @@ class PortsProbe(Probe):
         ip = (route.detail.get("address") if route is not None else None) or t.get(
             "host"
         )
-        res = tcp_check_many(
-            [(ip, p) for p in ports],
-            attempts=int(ctx.get("tcp_attempts", 2)),
-            timeout=float(ctx.get("tcp_timeout", 2.0)),
-        )
+        ev = evidence(ctx)
+        res = ev.ports if ev is not None else {}
+        if not res:
+            res = check_ports(ctx.get, ip, ports, stop_asked(ctx.get))
         rows = [
-            {"port": p, "service": SERVICE_NAMES.get(p), **res[(ip, p)].to_dict()}
+            {"port": p, "service": SERVICE_NAMES.get(p), **res[p].to_dict()}
             for p in ports
         ]
         detail = {"address": ip, "ports": rows}

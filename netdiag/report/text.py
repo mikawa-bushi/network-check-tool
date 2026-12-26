@@ -21,7 +21,7 @@ from .common import (
     truncate,
     width,
 )
-from .data import hypothesis_runbook
+from .data import Cause, causes
 
 # Short per-device findings for the table, keyed by result code.
 _SHORT = {
@@ -35,6 +35,7 @@ _SHORT = {
     "reach.mac_mismatch": ("MAC不一致", "MAC mismatch"),
     "reach.unmeasured": ("測定不可", "not measured"),
     "route.no_route": ("サブネット不一致", "subnet mismatch"),
+    "route.default_only": ("サブネット不一致の疑い", "subnet mismatch?"),
     "route.link_down": ("NICリンクダウン", "NIC link down"),
     "route.dns": ("名前解決不可", "name unresolved"),
     "route.self": ("PC自身のIP", "PC's own IP"),
@@ -200,6 +201,7 @@ def render_check_text(
         + f"  {when}  PC: {report.hostname}"
     )
     lines.append(_headline(report, st))
+    lines.extend(f"  → {s.summary}" for s in report.where_to_look)
 
     if report.host_checked:
         lines.extend(_host_section(report, st, verbose, show_all))
@@ -335,39 +337,39 @@ def _headline(report, st: Style) -> str:
 
 
 def _problem_blocks(report, st: Style) -> List[str]:
-    lines: List[str] = []
-    host = report.host
-    for h in host.hypotheses:
-        lines.extend(_cause_block(tr("このPC", "This PC"), h, st))
+    lines = [line for cause in causes(report) for line in _cause_block(cause, st)]
     for dr in report.devices:
-        if dr.diagnosis is None:
-            if dr.skipped_reason:
-                lines.append(
-                    f"  {st.status(Status.SKIP)} {dr.device.label}: {dr.skipped_reason}"
-                )
-            continue
-        for h in dr.diagnosis.hypotheses:
-            lines.extend(_cause_block(dr.device.label, h, st))
+        if dr.diagnosis is None and dr.skipped_reason:
+            lines.append(
+                f"  {st.status(Status.SKIP)} {dr.device.label}: {dr.skipped_reason}"
+            )
     return lines
 
 
-def _cause_block(subject: str, h, st: Style) -> List[str]:
-    status = Status.FAIL if h.is_fault else Status.WARN
-    head = f"{subject} — {h.summary}"
-    conf = tr("確信度", "confidence") + f": {confidence_word(h.confidence)}"
-    out = [f"  {st.status(status)} " + st.bold(head) + st.dim(f"  [{conf}]")]
-    for ev in h.evidence:
-        if ev and ev not in h.summary:
-            out.append("      " + tr("根拠: ", "Evidence: ") + ev)
-    steps = hypothesis_runbook(h)
-    for i, s in enumerate(steps, 1):
-        out.append(f"      {i}. {s}")
-    if h.consequences:
+def _cause_block(cause: Cause, st: Style) -> List[str]:
+    out: List[str] = []
+    evidence: List[str] = []
+    for subject, h in cause.found:
+        shown = [
+            "      " + tr("根拠: ", "Evidence: ") + ev
+            for ev in h.evidence
+            if ev and ev not in h.summary
+        ]
+        if shown != evidence:  # one that several devices share comes once
+            out += evidence
+            evidence = shown
+        status = Status.FAIL if h.is_fault else Status.WARN
+        head = f"{subject} — {h.summary}"
+        conf = tr("確信度", "confidence") + f": {confidence_word(h.confidence)}"
+        out.append(f"  {st.status(status)} " + st.bold(head) + st.dim(f"  [{conf}]"))
+    out += evidence
+    out += [f"      {i}. {s}" for i, s in enumerate(cause.steps, 1)]
+    if cause.consequences:
         out.append(
             "      "
             + st.dim(
                 tr("連動して未評価/失敗: ", "Consequently skipped/failed: ")
-                + ", ".join(h.consequences)
+                + ", ".join(cause.consequences)
             )
         )
     return out
