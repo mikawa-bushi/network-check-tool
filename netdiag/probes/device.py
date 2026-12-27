@@ -855,7 +855,8 @@ class PortsProbe(Probe):
                 "Some controllers allow only a few concurrent connections; check other PCs/software holding them",
             )
         )
-        steps.append(f"nc -vz {ip} <port>")
+        worst = min(rows, key=lambda r: r["succeeded"], default={"port": "<port>"})
+        steps.append(f"nc -vz {ip} {worst['port']}")
         return (
             tr(
                 f"{ip} には届いていますが、サービスのポートに接続できません。",
