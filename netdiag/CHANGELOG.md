@@ -47,6 +47,8 @@ All notable changes to the `netdiag` package are documented in this file.
   that does not answer, or for a port. That took up to 8 s, or 6 s for a port.
 - A slow device that loses no more pings than its limit allows gets the code
   `reach.latency`. It got `reach.loss`.
+- The `nc` command that `check` suggests for a port that does not accept
+  connections names that port. It said `<port>`, which a shell rejects.
 - A line break in a device name (Alt+Enter in Excel) becomes a space. It broke
   the tables in the reports.
 - The `check` DNS test asks the DNS servers in the run's own network

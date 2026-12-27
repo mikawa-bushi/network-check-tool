@@ -257,6 +257,26 @@ def test_flaky_port_warns():
     assert diag.primary.code == "ports.flaky"
 
 
+@pytest.mark.parametrize(
+    "ports, tried",
+    [
+        ([_pc(502, "closed")], 502),
+        ([_pc(502, "open", ok=2), _pc(44818, "filtered")], 44818),
+        ([_pc(502, "open", ok=1), _pc(44818, "closed")], 44818),
+        ([_pc(502, "open", ok=2), _pc(44818, "open", ok=1)], 44818),
+        ([_pc(502, "closed"), _pc(44818, "closed")], 502),
+    ],
+)
+def test_the_command_to_try_names_a_port_that_failed(ports, tried):
+    diag = _run(
+        _tgt(ports=[p.port for p in ports]),
+        ping=_ping(10),
+        ports={p.port: p for p in ports},
+    )
+    commands = [s for s in diag.primary.runbook if s.startswith("nc ")]
+    assert commands == [f"nc -vz 192.168.3.39 {tried}"]
+
+
 # --------------------------------------------------------- engine semantics
 
 
