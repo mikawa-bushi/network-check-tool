@@ -4,6 +4,14 @@ All notable changes to the `netdiag` package are documented in this file.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
+`check` now says where to look first when devices do not answer, and `check`
+and `soak` show the state and each problem while they run. netdiag installs
+without any other package. The options and the exit codes stay as in 0.6.0.
+Read "Upgrading from 0.6" if you import netdiag from Python, or if a script
+reads its result codes.
+
 ### Added
 
 - `soak` shows every device on the terminal while it measures: its latest
@@ -109,6 +117,19 @@ All notable changes to the `netdiag` package are documented in this file.
   `netdiag.probes.gateway.default_gateway` are gone too. Use
   `netdiag.measure.ping`, `netdiag.measure.tcp_connect_once` and
   `netdiag.netinfo.snapshot().preferred_default_route()`.
+
+### Upgrading from 0.6
+
+- In scripts that match result codes: a slow device that loses no more pings
+  than its limit allows is `reach.latency`, not `reach.loss`. A device behind a
+  router is `route.link_down` when the NIC towards that router has no link. It
+  was `route.default_only` or `route.via_gateway`. `interface.duplicate_ip`,
+  `ipconfig.duplicate_ip` and `ipconfig.tentative` are gone.
+- In Python code, pass `watch` to `run_check` and `run_scenario` instead of
+  `progress` and `on_probe`, and replace the names listed under Removed.
+- Delete a line with `_NETDIAG_COMPLETE` from your shell startup file.
+- netdiag no longer needs click. pip leaves it installed. You can uninstall it
+  if nothing else uses it.
 
 ## [0.6.0] - 2026-11-16
 

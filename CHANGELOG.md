@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
+netdiag's own changes are in `netdiag/CHANGELOG.md`. This file covers
+packaging, CI and releases.
+
 ### Changed
 - netdiag no longer depends on click. `pip install network-check-tool`
   installs netdiag alone. The `yaml` and `scenario` extras still add PyYAML.
