@@ -9,7 +9,7 @@
 異常があれば「どこが・なぜ・次に何を確認するか」を日本語で示します。
 
 ```bash
-pip install network-check-tool
+pip install network-check-tool     # エラーになる場合は「インストール」を参照
 netdiag                            # このPCを点検し、次に試すコマンドも表示（まずはこれ）
 netdiag check -f 台帳.csv          # このPC + 台帳の全機器を点検
 ```
@@ -41,6 +41,24 @@ python3 -m netdiag
 > パッケージ名は `network-check-tool` です（コマンド名は `netdiag`）。PyPI の `netdiag` は
 > 無関係の別プロジェクトで、`pip install netdiag` ではこのツールは入りません。
 
+**`externally-managed-environment` と出て入らない場合**（最近の Ubuntu・Debian や、Homebrew の Python）は、
+OSが使う Python への直接のインストールが止められています。`pipx` を使うと、専用の場所に入ります。
+
+```bash
+sudo apt install pipx              # macOS（Homebrew）では brew install pipx
+pipx install network-check-tool
+pipx ensurepath                    # netdiag が見つからない場合。実行後に端末を開き直す
+pipx upgrade network-check-tool    # 新しい版にするとき
+```
+
+`pipx` を使わない場合は、専用の環境（venv）を作って入れます。
+
+```bash
+python3 -m venv ~/netdiag-env      # Ubuntu / Debian では先に sudo apt install python3-venv
+~/netdiag-env/bin/pip install network-check-tool
+~/netdiag-env/bin/netdiag
+```
+
 インターネットに出られない工場PCには、別のPCで部品をダウンロードして持ち込みます。
 部品はすべてOS・Pythonのバージョンを問わないファイルなので、ダウンロードするPCのOSや
 Pythonのバージョンが工場PCと違ってもかまいません。ただし、どちらのPCも Python 3.11 以上にしてください。
@@ -50,6 +68,8 @@ Pythonのバージョンが工場PCと違ってもかまいません。ただし
 pip download network-check-tool -d wheels                       # ネットにつながるPCで
 pip install --no-index --find-links wheels network-check-tool   # 工場PCで
 ```
+
+工場PCでも `externally-managed-environment` と出る場合は、上の venv を作り、その中の `pip` で同じコマンドを実行します。
 
 YAML形式の台帳・シナリオを使う場合のみ `pip install "network-check-tool[yaml]"`（CSV/JSON/TOMLは不要）。
 
@@ -202,7 +222,8 @@ zip にまとめます。IPアドレス・MAC・PC名・ユーザー名・SSID�
 終了コードは `0` = 正常、`1` = 異常あり、`2` = 注意のみ、`3` = 測定できなかった項目あり（`?` 測定不可）、
 `4` = 指定の誤り（オプション・チェック名・入力ファイル・出力先）、`5` = 内部エラー、`130` = Ctrl-C で中断。
 バッチやタスクスケジューラからも使えます。
-英語で表示するには `--lang en`（または環境変数 `NETDIAG_LANG=en`）。
+表示の言語はPCの言語設定に合わせます。英語の設定なら英語、それ以外は日本語です。
+変えるには `--lang ja` か `--lang en` を付けます（または環境変数 `NETDIAG_LANG=ja`）。
 
 ## 診断の考え方
 
@@ -265,8 +286,8 @@ zip にまとめます。IPアドレス・MAC・PC名・ユーザー名・SSID�
 - Works offline and unprivileged on Linux and macOS. On Windows, use 0.5.0
   (`pip install "network-check-tool==0.5.0"`);
   `netdiag` needs only the Python standard library. Closed networks are the default — add
-  `--internet` to also check external reachability and DNS. Output in Japanese by default;
-  `--lang en` or `NETDIAG_LANG=en` for English. Reports: text, JSON, self-contained HTML, CSV.
+  `--internet` to also check external reachability and DNS. Output is in English on a PC with
+  an English locale and in Japanese on any other; `--lang en` or `NETDIAG_LANG=en` sets it. Reports: text, JSON, self-contained HTML, CSV.
 - `netdiag soak` watches devices for hours and turns "it drops sometimes" into a timeline: when,
   for how long, and whether all devices, some or one dropped together — next to this PC's NIC
   errors (and link drops on Linux) (HTML heatmap, CSV, JSON). While it runs, the terminal shows
@@ -276,6 +297,9 @@ zip にまとめます。IPアドレス・MAC・PC名・ユーザー名・SSID�
 - `netdiag scan` discovers devices on a subnet (ICMP + ARP only).
 - Install with `pip install network-check-tool`. The command is `netdiag`, but the
   `netdiag` package on PyPI is an unrelated project.
+- If pip stops with `externally-managed-environment` (recent Ubuntu and Debian, Homebrew Python),
+  run `pipx install network-check-tool`, or install into a virtual environment
+  (`python3 -m venv ~/netdiag-env`, then `~/netdiag-env/bin/pip install network-check-tool`).
 - Offline install: run `pip download network-check-tool -d wheels` on any PC with
   internet access, then `pip install --no-index --find-links wheels network-check-tool` on the
   plant PC. Every wheel is pure Python, so the two PCs' OS and Python version need not match,

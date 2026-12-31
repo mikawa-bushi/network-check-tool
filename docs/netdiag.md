@@ -8,7 +8,9 @@ Linux and macOS, with the Python standard library only. From 0.6.0 it does
 not run on Windows: it prints one sentence and exits 4. On Windows, use 0.5.0
 (`pip install "network-check-tool==0.5.0"`).
 
-It is installed with `pip install network-check-tool`. For a task-oriented
+It is installed with `pip install network-check-tool`, or with
+`pipx install network-check-tool` where the system's Python refuses pip
+(`externally-managed-environment`). For a task-oriented
 introduction (in Japanese) see the [README](../README.md).
 
 ## Design in one picture
