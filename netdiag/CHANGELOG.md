@@ -4,6 +4,22 @@ All notable changes to the `netdiag` package are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- `check --http-url` stops waiting for a server that sends its answer a few
+  bytes at a time. It waited as long as the bytes kept coming. The whole answer
+  now has 5 s.
+- `check --duration` takes the time it was given with more than 40 devices too.
+  netdiag sends at most 200 pings a second, so 100 devices get one every 0.5 s,
+  and `--duration 6` took 17 s. Each device now gets fewer pings instead.
+  Where netdiag has to use the OS `ping`, more than 32 devices still take longer.
+- `soak` says how often it really pings each device, before it starts and in
+  the report. With 250 devices it said every 0.2 s and did it every 1.25 s. In
+  the JSON report this is `settings.interval`.
+- `soak` writes its report when its terminal is closed and when it is stopped
+  with `kill`, as it does after Ctrl-C. Only a CSV report was kept. With `nohup`
+  or `disown` it keeps measuring after the terminal is closed.
+
 ## [0.7.0] - 2026-12-30
 
 `check` now says where to look first when devices do not answer, and `check`
