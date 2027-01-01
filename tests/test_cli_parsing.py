@@ -16,6 +16,22 @@ def _terminal_80_columns(monkeypatch):
     monkeypatch.setenv("COLUMNS", "80")
 
 
+@pytest.fixture
+def nothing_runs(monkeypatch):
+    """A value that gets past the command line fails the test at once."""
+    import netdiag.runner as runner
+    import netdiag.scan as scan
+    import netdiag.soak as soak
+
+    def ran(*args, **kwargs):
+        raise AssertionError("the command started to measure")
+
+    monkeypatch.setattr(measure, "ping", ran)
+    monkeypatch.setattr(runner, "run_check", ran)
+    monkeypatch.setattr(scan, "scan", ran)
+    monkeypatch.setattr(soak, "run_soak", ran)
+
+
 def test_help_page_layout(run_cli):
     res = run_cli(["peer", "test", "--help"])
     assert res.exit_code == 0
@@ -143,3 +159,33 @@ def test_a_leftover_completion_hook_gets_nothing(run_cli, monkeypatch):
     monkeypatch.setattr("netdiag.runner.run_check", lambda *a, **kw: ran.append(a))
     res = run_cli([])
     assert (res.exit_code, res.stdout, res.stderr, ran) == (0, "", "", [])
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "1e999"])
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["ping", "192.0.2.1", "--interval"],
+        ["ping", "192.0.2.1", "--timeout"],
+        ["check", "192.0.2.1", "--no-host", "--interval"],
+        ["check", "192.0.2.1", "--no-host", "--timeout"],
+        ["check", "192.0.2.1", "--no-host", "--duration"],
+        ["scan", "192.0.2.1", "--timeout"],
+        ["soak", "192.0.2.1", "--interval"],
+    ],
+    ids=lambda args: args[0] + args[-1],
+)
+def test_a_number_of_seconds_has_to_be_finite(run_cli, nothing_runs, args, value):
+    res = run_cli([*args[:-1], f"{args[-1]}={value}"])
+    assert res.exit_code == 4, res.stderr
+    assert args[-1] in res.stderr.splitlines()[-1]
+
+
+@pytest.mark.parametrize(
+    "option",
+    ["--count=0", "--count=-5", "--timeout=0", "--timeout=-1", "--max-hosts=0"],
+)
+def test_scan_refuses_numbers_it_cannot_sweep_with(run_cli, nothing_runs, option):
+    res = run_cli(["scan", "192.0.2.1", option])
+    assert res.exit_code == 4, res.stderr
+    assert "is not in the range" in res.stderr.splitlines()[-1]

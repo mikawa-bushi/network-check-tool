@@ -27,6 +27,7 @@ import csv
 import io
 import ipaddress
 import json
+import math
 import re
 import sys
 import unicodedata
@@ -382,13 +383,14 @@ def parse_target_spec(spec: str) -> Device:
 def _num(value: Any) -> Optional[float]:
     if value is None:
         return None
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
     text = _ascii(str(value)).strip()
     if not text:
         return None
     try:
-        return float(re.sub(r"\s*(%|ms)$", "", text, flags=re.IGNORECASE))
+        number = float(re.sub(r"\s*(%|ms)$", "", text, flags=re.IGNORECASE))
+        if math.isnan(number):
+            raise ValueError("no measurement is above or below NaN")
+        return number
     except ValueError as e:
         raise InventoryError(
             tr(f"数値として読めません: {value!r}", f"not a number: {value!r}")

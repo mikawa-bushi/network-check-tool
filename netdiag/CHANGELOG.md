@@ -26,6 +26,19 @@ All notable changes to the `netdiag` package are documented in this file.
 - `check` no longer blames the DNS server, or the path to it, when every DNS
   server answers that it knows no address for the name. It says to check the
   name. The code stays `dns.failed`.
+- `scenario` refuses a key that no check reads, in a check or in `config`, with
+  exit 4, and names the keys it knows. A misspelled key was ignored, so a `dns`
+  check with `target` instead of `name` tested `example.com` and passed.
+- `scenario` refuses a count or a time that is not a number above 0. A count
+  below 1 was accepted, `.inf` as the interval never ended, and a word ended in
+  an internal error.
+- `nan` and `inf` are refused as a number of seconds on the command line.
+  `--interval inf` never ended, and `check --duration inf` ended in an internal
+  error.
+- `scan` refuses a `--count` or `--max-hosts` below 1 and a `--timeout` that is
+  not above 0. A count below 1 sent one ping and did not say so.
+- A device list refuses `nan` as `rtt_warn_ms` or `loss_warn_pct`. No
+  measurement is above it, so the device could never give that warning.
 
 ## [0.7.0] - 2026-12-30
 
