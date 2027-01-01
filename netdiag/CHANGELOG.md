@@ -4,6 +4,15 @@ All notable changes to the `netdiag` package are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `netdiag mcp` lets an AI agent use netdiag. It is an MCP server on stdin and
+  stdout with four tools: `check_network`, `scan_network`, `ping_host` and
+  `soak_devices`. Calls run one at a time, and the server writes no files. The
+  results hold IP addresses, MAC addresses and host names, and go to the AI
+  service that the agent uses. To register it in Claude Code, run
+  `claude mcp add netdiag -- netdiag mcp`.
+
 ### Fixed
 
 - `snapshot diff` no longer reports a container that started or stopped as a

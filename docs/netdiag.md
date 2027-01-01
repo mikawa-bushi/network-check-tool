@@ -141,6 +141,7 @@ steps are listed together, with the steps once.
 | `netdiag explain [PROBE]` | With no `PROBE`, every check with its layer; with one, what it does, the manual commands, and the next steps |
 | `netdiag scenario FILE` | A YAML/JSON/TOML scenario: `checks` (host probes), `devices` (device list), `config`; runs and exits like `check` |
 | `netdiag snapshot save/list/diff [NAME]` | Save the network configuration while it works; diff later ("what changed?"). macOS and Linux |
+| `netdiag mcp` | An MCP server, so that an AI agent can run `check`, `scan`, `ping` and `soak` |
 | `netdiag peer serve` / `peer test ADDR` | Two-host LAN quality (loss/jitter/throughput) for closed networks; the `test` end must be 0.6.0 or later |
 
 Global options: `--lang ja|en` (default: `NETDIAG_LANG`, then the locale, else
@@ -407,6 +408,58 @@ when there is no route to the address. A 0.6.0 `peer test` also works against a 
 `peer test` gets no reply from a 0.6.0 `peer serve`, so upgrade the `test`
 end too.
 
+## AI agents (`netdiag mcp`)
+
+`netdiag mcp` is an MCP server. With it an AI agent runs netdiag as a tool and
+reads the report, with its cause and next steps. The agent starts the server and
+talks to it on stdin and stdout. In Claude Code, register it with:
+
+```bash
+claude mcp add netdiag -- netdiag mcp
+```
+
+Other clients take a JSON file with an entry like this:
+
+```json
+{"mcpServers": {"netdiag": {"command": "netdiag", "args": ["mcp"]}}}
+```
+
+If the client does not find `netdiag`, give the full path that `which netdiag`
+prints. Some clients start the server without the locale of the PC, and the
+reports are then in Japanese. For English, use the arguments
+`["--lang", "en", "mcp"]`.
+
+| Tool | Command | What the agent can set |
+|---|---|---|
+| `check_network` | `check` | `targets`, `device_files`, `ports`, `count`, `duration`, `timeout`, `internet`, `external_ip`, `dns_name`, `tcp`, `http_url`, `only`, `skip`, `skip_this_pc`, `format` |
+| `scan_network` | `scan` | `networks`, `ports`, `names`, `max_hosts`, `format` |
+| `ping_host` | `ping` | `host`, `count`, `interval`, `timeout`, `format` |
+| `soak_devices` | `soak` | `targets`, `device_files`, `duration`, `interval`, `timeout`, `min_lost`, `format` |
+
+- **Results.** `format` is `text`, the report a person gets, or `json`, which
+  holds every value and is much longer. A fault found on the network is a normal
+  result. The call is an error (`isError`) only if the command could not run, for
+  example because of a wrong argument. The agent then gets the message of the
+  command.
+- **Time.** `soak_devices` measures for 30 s unless the agent sets `duration`,
+  because many clients give up on a call after 60 s. For hours, run `netdiag soak`
+  in a terminal. If the client asks for progress, it gets what the command says
+  while it runs, and a sign of life at least every 5 s.
+- **Load.** Calls run one at a time, in the order they arrive. The limit of 200
+  pings a second therefore holds for all of them together.
+- **Stopping.** When the client cancels a call, the server stops the command as
+  Ctrl-C does, and kills it if it has not ended after 5 s. The same happens when
+  the client closes the connection or ends the server.
+- **Limits.** The server writes no files: `-o` and `scan --save` are not offered,
+  and neither are `collect`, `snapshot`, `scenario` and `peer`. It opens no network
+  port. It reads the device lists that the agent names, with the rights of the user
+  who runs the agent.
+- **Privacy.** The results hold IP addresses, MAC addresses and host names, and
+  nothing is masked. They go to the AI service that the agent uses. Check that
+  this is allowed for your network before you register the server.
+
+It serves the protocol versions 2026-07-28, 2025-11-25 and 2025-06-18.
+
 ## Extending with plugins
 
 A separate package can add probes via an entry point — no fork required:
@@ -440,6 +493,7 @@ netdiag/
 ├── oui.py         MAC vendor lookup from an OUI database already on the system
 ├── report/        text / JSON / HTML / CSV
 ├── i18n.py        ja / en
-├── cli/           commands (check, scan, ping, soak, collect, explain, scenario, snapshot, peer)
+├── mcp/           MCP server: tools.py (tool arguments → command line), server.py (protocol, one run at a time)
+├── cli/           commands (check, scan, ping, soak, collect, explain, scenario, snapshot, peer, mcp)
 ├── snapshot/ peer/ scenario/ plugins.py
 ```
