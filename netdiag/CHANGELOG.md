@@ -19,6 +19,13 @@ All notable changes to the `netdiag` package are documented in this file.
 - `soak` writes its report when its terminal is closed and when it is stopped
   with `kill`, as it does after Ctrl-C. Only a CSV report was kept. With `nohup`
   or `disown` it keeps measuring after the terminal is closed.
+- `check --only traceroute` no longer warns that traffic stops along the path
+  when the target answers ping. Many hosts and routers do not answer a trace.
+  The result is then OK with the new code `traceroute.target_answers`, and says
+  how far the trace got.
+- `check` no longer blames the DNS server, or the path to it, when every DNS
+  server answers that it knows no address for the name. It says to check the
+  name. The code stays `dns.failed`.
 
 ## [0.7.0] - 2026-12-30
 
