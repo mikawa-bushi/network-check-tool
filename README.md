@@ -265,7 +265,7 @@ zip にまとめます。IPアドレス・MAC・PC名・ユーザー名・SSID�
 | `netdiag scenario <file>` | YAML/JSONのシナリオ（このPCの確認項目 + 機器）で点検。例: [`examples/line1.yaml`](https://github.com/mikawa-bushi/network-check-tool/blob/main/examples/line1.yaml) |
 | `netdiag snapshot save/diff` | 正常時のネットワーク設定を保存し、「何が変わったか」を比較 |
 | `netdiag peer serve/test` | 2台のPC間でLAN品質（ロス・ジッタ・スループット）を測定 |
-| `netdiag mcp` | AIエージェントから点検・機器一覧・ping・連続監視を使うためのMCPサーバー |
+| `netdiag mcp` | AIエージェントから点検・機器一覧・ping・連続監視・設定の比較を使うためのMCPサーバー |
 
 AIエージェントから使うには、MCPサーバーとして登録します。Claude Code では `claude mcp add netdiag -- netdiag mcp` です。
 ファイルは書き込みません。結果のIPアドレス・MACアドレス・ホスト名は、エージェントが使うAIサービスに送られます。
@@ -300,7 +300,7 @@ AIエージェントから使うには、MCPサーバーとして登録します
 - `netdiag collect` zips the raw output of every OS command netdiag relies on, with IPs, MACs,
   host/user names, SSIDs and domains masked, for bug reports.
 - `netdiag scan` discovers devices on a subnet (ICMP + ARP only).
-- `netdiag mcp` is an MCP server that lets an AI agent check, scan, ping and soak. Register it with
+- `netdiag mcp` is an MCP server that lets an AI agent check, scan, ping, soak and compare snapshots. Register it with
   `claude mcp add netdiag -- netdiag mcp`. The IP addresses, MAC addresses and host names in the
   results go to the AI service that the agent uses.
 - Install with `pip install network-check-tool`. The command is `netdiag`, but the

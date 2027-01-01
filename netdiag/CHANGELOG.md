@@ -7,14 +7,28 @@ All notable changes to the `netdiag` package are documented in this file.
 ### Added
 
 - `netdiag mcp` lets an AI agent use netdiag. It is an MCP server on stdin and
-  stdout with four tools: `check_network`, `scan_network`, `ping_host` and
-  `soak_devices`. Calls run one at a time, and the server writes no files. The
-  results hold IP addresses, MAC addresses and host names, and go to the AI
-  service that the agent uses. To register it in Claude Code, run
-  `claude mcp add netdiag -- netdiag mcp`.
+  stdout with six tools: `check_network`, `check_url`, `scan_network`,
+  `ping_host`, `soak_devices` and `compare_snapshot`. Calls run one at a time, and
+  the server writes no files. The results hold IP addresses, MAC addresses and
+  host names, and go to the AI service that the agent uses. To register it in
+  Claude Code, run `claude mcp add netdiag -- netdiag mcp`.
+- `snapshot diff` names the saved snapshots if it does not find the one you gave.
+
+### Changed
+
+- `check` refuses an option that would measure nothing, with exit code 4. With
+  `--no-host` these are `--tcp`, `--http-url`, `--internet`, `--external-ip`,
+  `--dns-name`, `--only` and `--skip`. Without it, `--tcp`, `--http-url`,
+  `--external-ip` and `--dns-name` are refused if `--only` or `--skip` leaves out
+  the checks they are for. The option was ignored before, and the report could
+  say "no problems found" about a port that was never tried.
 
 ### Fixed
 
+- `scan` refuses a range above `--max-hosts` at once. It listed every address
+  first, so `0.0.0.0/0` used up the memory of the PC.
+- A device list above 10 MB is refused. A file without an end, such as
+  `/dev/zero`, was read until the memory ran out.
 - `snapshot diff` no longer reports a container that started or stopped as a
   change. Each one has an adapter with a random name, and `docker0` is up only
   while a container runs. The same goes for a VM on a bridge. A new bridge, such

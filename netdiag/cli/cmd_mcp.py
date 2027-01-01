@@ -15,7 +15,8 @@ _HELP_JA = """AIエージェントから netdiag を使うためのMCPサーバ�
 登録の例（Claude Code）:
   claude mcp add netdiag -- netdiag mcp
 
-点検・機器の一覧・ping・連続測定ができます。ファイルは書き込みません。
+点検・Webの応答時間・機器の一覧・ping・連続測定・保存した設定との比較ができます。
+ファイルは書き込みません。
 結果のIPアドレス・MACアドレス・ホスト名は、エージェントが使うAIサービスに送られます。
 """
 
@@ -27,9 +28,9 @@ It talks on stdin and stdout. The agent starts it, not a person in a terminal.
 To register it, for example in Claude Code:
   claude mcp add netdiag -- netdiag mcp
 
-The agent can check, scan, ping and soak. The server writes no files. The IP
-addresses, MAC addresses and host names in the results go to the AI service that
-the agent uses.
+The agent can check, time a URL, scan, ping, soak and compare with a saved
+snapshot. The server writes no files. The IP addresses, MAC addresses and host
+names in the results go to the AI service that the agent uses.
 """
 
 
