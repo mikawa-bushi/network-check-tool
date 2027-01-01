@@ -182,6 +182,43 @@ def test_no_host_with_devices_checks_only_the_devices(run):
     assert [d.host for d in run.seen["devices"]] == ["192.0.2.10"]
 
 
+@pytest.mark.parametrize(
+    "args, unused",
+    [
+        (["--no-host", "--tcp", "a:1"], "--tcp"),
+        (["--no-host", "--http-url", "http://a/"], "--http-url"),
+        (["--no-host", "--internet"], "--internet"),
+        (["--no-host", "--external-ip", "192.0.2.1"], "--external-ip"),
+        (["--no-host", "--dns-name", "a"], "--dns-name"),
+        (["--no-host", "--only", "link"], "--only"),
+        (["--no-host", "--skip", "link"], "--skip"),
+        (["--only", "http", "--tcp", "a:1"], "--tcp"),
+        (["--skip", "tcp", "--tcp", "a:1"], "--tcp"),
+        (["--only", "link", "--http-url", "http://a/"], "--http-url"),
+        (["--only", "link", "--dns-name", "a"], "--dns-name"),
+        (["--skip", "external,gateway", "--external-ip", "192.0.2.1"], "--external-ip"),
+    ],
+)
+def test_an_option_that_would_measure_nothing_is_a_usage_error(run, args, unused):
+    code, out, err = run("check", "192.0.2.10", *args)
+    assert code == 4 and "config" not in run.seen and out == ""
+    assert unused in err
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--only", "http", "--http-url", "https://a/"],
+        ["--only", "tls", "--http-url", "https://a/"],
+        ["--only", "tcp,link", "--tcp", "a:1"],
+        ["--skip", "link", "--tcp", "a:1", "--dns-name", "a"],
+        ["--only", "traceroute", "--external-ip", "192.0.2.1"],
+    ],
+)
+def test_an_option_whose_check_runs_is_accepted(run, args):
+    assert run("check", *args)[0] == 0
+
+
 # ------------------------------------------------------ zero-padded addresses
 
 

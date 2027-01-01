@@ -109,6 +109,15 @@ def test_scan_refuses_oversized_ranges(monkeypatch):
         scan_mod.scan(parse_networks(["10.0.0.0/16"]), max_hosts=512)
 
 
+@pytest.mark.parametrize("spec", ["0.0.0.0/0", "0.0.0.0-255.255.255.255"])
+def test_an_oversized_range_is_refused_without_listing_it(monkeypatch, spec):
+    import netdiag.scan as scan_mod
+
+    monkeypatch.setattr(scan_mod, "_hosts", lambda nets: pytest.fail("listed"))
+    with pytest.raises(ValueError, match="4294967296"):
+        scan_mod.scan(parse_networks([spec]), max_hosts=512)
+
+
 # -------------------------------------------------------------- ICMP socket
 
 

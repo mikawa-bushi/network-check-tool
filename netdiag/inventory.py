@@ -717,15 +717,27 @@ _WORKBOOK_SUFFIXES = (".xlsx", ".xlsm", ".xls", ".ods")
 _WORKBOOK_MAGIC = (b"PK\x03\x04", b"\xd0\xcf\x11\xe0")
 
 
+_MAX_FILE_MB = 10  # far above any real list, and a limit for /dev/zero
+
+
 def load_devices(path: str | Path) -> List[Device]:
     """Load a device list; raises :class:`InventoryError` with a clear reason."""
     p = Path(path)
+    limit = _MAX_FILE_MB * 1024 * 1024
     try:
-        raw = p.read_bytes()
+        with p.open("rb") as f:
+            raw = f.read(limit + 1)
     except OSError as e:
         raise InventoryError(
             tr(f"{p} を読めません: {e}", f"cannot read {p}: {e}")
         ) from e
+    if len(raw) > limit:
+        raise InventoryError(
+            tr(
+                f"{p} は {_MAX_FILE_MB} MB を超えているため、機器の一覧として読みません",
+                f"{p} is larger than {_MAX_FILE_MB} MB, too large for a device list",
+            )
+        )
     if p.suffix.lower() in _WORKBOOK_SUFFIXES or raw.startswith(_WORKBOOK_MAGIC):
         raise InventoryError(
             tr(
