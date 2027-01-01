@@ -324,6 +324,7 @@ def check(
     if ping_timeout:
         cfg["ping_timeout"] = ping_timeout
     if duration:
+        cfg["duration"] = duration
         cfg["count"] = max(1, int(duration / effective_interval(interval)))
 
     progress = Progress()

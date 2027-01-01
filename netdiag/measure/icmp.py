@@ -375,6 +375,22 @@ def precise_ping_available() -> bool:
     return _choose(None) != "system"
 
 
+def ping_spacing(hosts: Iterable[str], interval: float) -> float:
+    """Seconds between two requests to one of *hosts* when all are pinged at once.
+
+    That is *interval*, unless they are so many that ``MAX_PPS`` spreads them
+    further apart, or the OS ``ping`` cannot send that often.
+    """
+    shared, spacings = 0, [interval]
+    for host in set(hosts):
+        fam = _literal_family(host)
+        if _choose(fam) == "system":
+            spacings.append(_cadence(interval, fam, _ping_os()))
+        else:
+            shared += 1
+    return max(*spacings, shared / MAX_PPS)
+
+
 # --------------------------------------------------------------------------
 # socket back-end
 

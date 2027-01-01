@@ -189,6 +189,7 @@ def soak(
     3 = 測定できなかった機器・時間帯あり（断なし）, 4 = 指定の誤り
     """
     from ..core import Status
+    from ..measure.icmp import ping_spacing
     from ..report.common import Style
     from ..report.live import soak_lines, where_to_look
     from ..report.soak import (
@@ -342,10 +343,17 @@ def soak(
                 )
             )
 
+    spacing = ping_spacing((d.host for d in devices), interval)
+    pace = tr(f"{spacing:g}秒間隔", f"every {spacing:g}s")
+    if spacing > interval:
+        pace += tr(
+            "。このPCからこの台数を測るときの最短です",
+            ", the shortest this PC can do for them",
+        )
     say(
         tr(
-            f"{len(devices)}台を {fmt_secs(seconds)} 測定します（{interval}秒間隔）。Ctrl-C で終了してレポートを表示します。",
-            f"Measuring {len(devices)} device(s) for {fmt_secs(seconds)} (every {interval}s). "
+            f"{len(devices)}台を {fmt_secs(seconds)} 測定します（{pace}）。Ctrl-C で終了してレポートを表示します。",
+            f"Measuring {len(devices)} device(s) for {fmt_secs(seconds)} ({pace}). "
             "Ctrl-C stops and prints the report.",
         )
     )

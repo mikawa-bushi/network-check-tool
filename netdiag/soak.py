@@ -1334,7 +1334,7 @@ def run_soak(
 
     from . import netinfo
     from .measure import ping_stream
-    from .measure.icmp import addresses_for
+    from .measure.icmp import addresses_for, ping_spacing
 
     stop = threading.Event()
     clock = SoakClock()
@@ -1453,7 +1453,7 @@ def run_soak(
         tracks=tracks,
         started_at=started,
         finished_at=finished,
-        interval=interval,
+        interval=ping_spacing(addrs, interval),
         timeout=timeout,
         bucket_s=bucket,
         min_lost=min_lost,
