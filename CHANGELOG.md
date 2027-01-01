@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.7.1] - 2027-01-01
+
+netdiag's own changes are in `netdiag/CHANGELOG.md`. This file covers
+packaging, CI and releases.
+
 ### Fixed
 - The README says how to install where pip stops with
   `externally-managed-environment` (recent Ubuntu and Debian, Homebrew Python),

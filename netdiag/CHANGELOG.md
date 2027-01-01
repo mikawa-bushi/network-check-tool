@@ -4,6 +4,20 @@ All notable changes to the `netdiag` package are documented in this file.
 
 ## [Unreleased]
 
+## [0.7.1] - 2027-01-01
+
+Fixes for problems found by running 0.7.0 on a real PC: runs that did not end
+on time, a `soak` report that was lost, causes that were blamed wrongly, and
+input that was accepted and then ignored.
+
+### Upgrading from 0.7.0
+
+- Run each scenario file once. A misspelled key, or a count or time of 0, used
+  to be ignored and now ends with exit 4. The message names the key. A resolver
+  is set with `resolver` in the `dns` check, not with `_resolver` in `config`.
+- In scripts that match result codes: a traceroute that stops short of a target
+  that answers ping is `traceroute.target_answers`, with status OK.
+
 ### Fixed
 
 - `check --http-url` stops waiting for a server that sends its answer a few
