@@ -242,3 +242,8 @@ def test_a_limit_that_is_not_a_number_is_refused(tmp_path):
     path.write_text("name,host,rtt_warn_ms\nPLC,192.0.2.1,nan\n", "utf-8")
     with pytest.raises(InventoryError, match="devices.csv.*not a number"):
         load_devices(path)
+
+
+def test_an_endless_device_list_is_refused():
+    with pytest.raises(InventoryError, match="10 MB"):
+        load_devices("/dev/zero")
