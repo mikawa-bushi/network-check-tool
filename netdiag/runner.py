@@ -37,7 +37,7 @@ from .diagnosis.scope import ANSWERS, Scope, Seen, Sighting, scopes
 from .i18n import Text, get_language, tr
 from .inventory import Device
 from .measure import PortCheck, ping_many
-from .measure.icmp import addresses_for, run_together
+from .measure.icmp import addresses_for, ping_spacing, run_together
 from .netinfo import model as nm
 from .probes._common import default_ping_count, ping_settings
 from .probes.device import DeviceEvidence, check_ports
@@ -494,10 +494,12 @@ def _check_devices(
     window = 0.0
     progress.pinging(addr, targets)
     if targets:
+        settings = ping_settings(cfg.get)
+        if cfg.get("duration"):
+            spacing = ping_spacing(targets, settings["interval"])
+            settings["count"] = max(1, int(cfg["duration"] / spacing))
         t0 = time.monotonic()
-        stats = ping_many(
-            targets, on_outcome=progress.outcome, **ping_settings(cfg.get)
-        )
+        stats = ping_many(targets, on_outcome=progress.outcome, **settings)
         window = time.monotonic() - t0
     neigh_after = {n.ip: n for n in netinfo.neighbors()} if targets else {}
 

@@ -18,6 +18,7 @@ from ._app import (
     color_wanted,
     echo,
     format_from_path,
+    mute_stderr,
     output_path,
     save_report,
     write_output,
@@ -62,28 +63,36 @@ def _fallback_path(output: str) -> Path:
 
 
 @contextmanager
-def _ctrl_c_once() -> Iterator[List[bool]]:
-    """The first Ctrl-C stops measuring; later ones must not lose the report.
+def _stop_once() -> Iterator[List[bool]]:
+    """The first Ctrl-C, ``kill`` or closed terminal stops measuring; later
+    ones must not lose the report.
 
-    Yields a list: once anything is in it (the first Ctrl-C, or the caller
-    saying measuring is over), every Ctrl-C is ignored until the block ends.
+    Yields a list: once anything is in it (the first of them, or the caller
+    saying measuring is over), all are ignored until the block ends. One that
+    netdiag was started to ignore (``nohup``) stays ignored.
     """
     done: List[bool] = []
+    previous = {}
 
-    def on_sigint(signum, frame) -> None:
+    def on_signal(signum, frame) -> None:
+        if signum == signal.SIGHUP:
+            mute_stderr()  # a pipe to a closed "tee" would end the run
         if not done:
             done.append(True)
             raise KeyboardInterrupt
 
     try:
-        previous = signal.signal(signal.SIGINT, on_sigint)
-    except ValueError:  # not the main thread: leave Ctrl-C alone
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            if signum == signal.SIGINT or signal.getsignal(signum) != signal.SIG_IGN:
+                previous[signum] = signal.signal(signum, on_signal)
+    except ValueError:  # not the main thread: leave them alone
         yield done
         return
     try:
         yield done
     finally:
-        signal.signal(signal.SIGINT, previous)
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
 
 @cli.command()
@@ -189,6 +198,7 @@ def soak(
     3 = 測定できなかった機器・時間帯あり（断なし）, 4 = 指定の誤り
     """
     from ..core import Status
+    from ..measure.icmp import ping_spacing
     from ..report.common import Style
     from ..report.live import soak_lines, where_to_look
     from ..report.soak import (
@@ -342,14 +352,21 @@ def soak(
                 )
             )
 
+    spacing = ping_spacing((d.host for d in devices), interval)
+    pace = tr(f"{spacing:g}秒間隔", f"every {spacing:g}s")
+    if spacing > interval:
+        pace += tr(
+            "。このPCからこの台数を測るときの最短です",
+            ", the shortest this PC can do for them",
+        )
     say(
         tr(
-            f"{len(devices)}台を {fmt_secs(seconds)} 測定します（{interval}秒間隔）。Ctrl-C で終了してレポートを表示します。",
-            f"Measuring {len(devices)} device(s) for {fmt_secs(seconds)} (every {interval}s). "
+            f"{len(devices)}台を {fmt_secs(seconds)} 測定します（{pace}）。Ctrl-C で終了してレポートを表示します。",
+            f"Measuring {len(devices)} device(s) for {fmt_secs(seconds)} ({pace}). "
             "Ctrl-C stops and prints the report.",
         )
     )
-    with _ctrl_c_once() as measured:
+    with _stop_once() as measured:
         try:
             rep = run_soak(
                 devices,

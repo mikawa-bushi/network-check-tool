@@ -157,6 +157,8 @@ Japanese), `-v/--verbose`, `--log-file`. `python -m netdiag` works where the
   `fins` 9600, `iec104` 2404, `dnp3` 20000, `mqtt`, `http`, `https`, `ssh`,
   `telnet`, `ftp`, `vnc`, `rdp`, `smb`).
 - `--count N` / `--interval S` / `--timeout S` / `--duration S`: sampling.
+  With more than 40 devices each gets a ping less often than `--interval`
+  (≤200 pps overall), and `--duration` allows for that.
   Loss-free samples needed for a 95 % bound below 5 % / 1 % / 0.1 %:
   ~73 / ~380 / ~3,800.
 - `--format text|json|html|csv` and `-o/--output FILE` (format inferred from
@@ -202,7 +204,10 @@ the `place` to look at (`device`, `shared`, `router` or `this_pc`) and the
 
 `netdiag soak -f devices.csv --duration 2h` pings every device continuously
 (default every 0.2 s, 1 s timeout, ≤200 pps overall) and keeps per-device state
-with bounded memory, so it can run for a shift:
+with bounded memory, so it can run for a shift. With more than 40 devices the
+200 pps make the interval longer: every 0.5 s with 100 devices, every 1.25 s
+with 250. `soak` says so when it starts. To catch shorter drops, measure fewer
+devices at once:
 
 - **Outages**: two or more consecutive losses (`--min-lost`), with start time
   and length. A device that is down when the soak starts gets an outage from
@@ -248,7 +253,8 @@ with bounded memory, so it can run for a shift:
   terminal, in the background (`&`) and with `-v` there are only these lines,
   and every completed cell gets one, labelled with the cell's start. `--quiet`
   turns all of this off. Ctrl-C stops, says so, and still writes the report; a
-  second Ctrl-C does not lose it.
+  second Ctrl-C does not lose it. `kill` and closing the terminal do the same.
+  To keep measuring after the terminal is closed, start it with `nohup`.
 - **Output**: text, JSON (`kind: "soak"`), CSV (one row per device and cell,
   written progressively with `-o x.csv` so a crash keeps the data) and a
   self-contained HTML heatmap (device × time). If the CSV cannot be appended

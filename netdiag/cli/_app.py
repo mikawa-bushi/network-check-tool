@@ -52,11 +52,28 @@ def echo(message: object = "", err: bool = False, nl: bool = True) -> None:
 
     Colour codes are dropped when the stream is not a terminal. A stream that
     Python set up as ASCII (``LANG=C`` without UTF-8) gets UTF-8, so Japanese
-    text is not lost.
+    text is not lost. A message for a terminal that was closed is dropped: it
+    must not end a measurement.
     """
     stream = sys.stderr if err else sys.stdout
     if stream is None:
         return
+    try:
+        _print(message, stream, nl)
+    except BrokenPipeError:
+        raise
+    except OSError:
+        if not err:
+            raise
+        mute_stderr()
+
+
+def mute_stderr() -> None:
+    """Send messages nowhere from now on: the terminal is closed."""
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+
+def _print(message: object, stream, nl: bool) -> None:
     text = str(message)
     if not ansi_ok(stream):
         text = _ANSI.sub("", text)

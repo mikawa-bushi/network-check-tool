@@ -12,6 +12,7 @@ import socket
 import ssl
 import subprocess
 import threading
+import time
 from contextlib import contextmanager
 
 import pytest
@@ -33,6 +34,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802 - http.server's naming
         self.seen.append(self.path)
+        if self.path == "/drip":
+            self._drip()
+            return
         if self.path == "/old":
             self.send_response(302)
             self.send_header("Location", "/missing")
@@ -43,6 +47,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", "2")
         self.end_headers()
         self.wfile.write(b"ok")
+
+    def _drip(self):
+        """Never silent for long, and never done."""
+        try:
+            for _ in range(100):
+                self.wfile.write(b"H")
+                time.sleep(0.05)
+        except OSError:
+            pass  # the client gave up
 
     def log_message(self, *args):
         pass
@@ -108,6 +121,17 @@ def test_a_refused_connection_is_not_explained_as_a_reachable_server():
     means, _steps = advice_for(res["http"], res)
     assert "does not accept the TCP connection" in means
     assert "reaches the server" not in diag.primary.summary
+
+
+def test_http_gives_up_on_a_server_that_answers_a_byte_at_a_time():
+    with _server() as port:
+        began = time.monotonic()
+        _diag, res = _run(
+            ["http"], http_url=f"http://127.0.0.1:{port}/drip", http_timeout=0.3
+        )
+        took = time.monotonic() - began
+    assert res["http"].code == "http.failed"
+    assert took < 2
 
 
 def test_http_tries_the_next_address_when_the_first_one_fails(monkeypatch):
