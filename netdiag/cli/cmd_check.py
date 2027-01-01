@@ -85,6 +85,38 @@ def _host(value):
         raise BadParameter(str(e)) from e
 
 
+#: The checks of this PC that an option is for. Without them it does nothing.
+_USED_BY = {
+    "--external-ip": ("external", "gateway", "traceroute"),
+    "--dns-name": ("dns", "dualstack"),
+    "--tcp": ("tcp",),
+    "--http-url": ("http", "tls"),
+}
+
+
+def _refuse_unused(given: List[str], selected: List[str], no_host: bool) -> None:
+    """Refuse an option of *given* that would measure nothing. A report without
+    the test that was asked for reads as if the test had passed."""
+    for name in given:
+        if no_host:
+            raise UsageError(
+                tr(
+                    f"{name} はこのPCからの確認に使うため、--no-host とは一緒に使えません。",
+                    f"{name} is for the checks of this PC, which --no-host leaves out.",
+                )
+            )
+        checks = _USED_BY.get(name)
+        if checks and not set(checks) & set(selected):
+            raise UsageError(
+                tr(
+                    f"{name} を使うチェック（{', '.join(checks)}）が "
+                    "--only か --skip で対象外になっています。",
+                    f"{name} is for the checks {', '.join(checks)}, which --only or "
+                    "--skip leaves out.",
+                )
+            )
+
+
 _COUNT = IntRange(min=1)
 _SECONDS = FloatRange(min=0, min_open=True)
 
@@ -306,6 +338,7 @@ def check(
     jobs,
     no_host,
 ):
+    from ..diagnosis import Engine
     from ..runner import run_check
 
     fmt = format_from_path(output, fmt)
@@ -319,6 +352,21 @@ def check(
             )
         )
     cfg = _build_config(external_ip, dns_name, tcp, http_url, count, internet=internet)
+    only, skip = _split_csv(only), _split_csv(skip)
+    of_this_pc = {
+        "--internet": internet,
+        "--external-ip": external_ip,
+        "--dns-name": dns_name,
+        "--tcp": tcp,
+        "--http-url": http_url,
+        "--only": only,
+        "--skip": skip,
+    }
+    _refuse_unused(
+        [name for name, value in of_this_pc.items() if value],
+        Engine(config=cfg).select(only=only, skip=skip),
+        no_host,
+    )
     if interval:
         cfg["interval"] = interval
     if ping_timeout:
@@ -332,8 +380,8 @@ def check(
         rep = run_check(
             devices,
             config=cfg,
-            only=_split_csv(only),
-            skip=_split_csv(skip),
+            only=only,
+            skip=skip,
             jobs=jobs,
             include_host=not no_host,
             watch=check_view(progress, no_color),
