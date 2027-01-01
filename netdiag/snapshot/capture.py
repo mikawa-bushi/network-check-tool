@@ -25,7 +25,8 @@ from .. import netinfo
 from ..core import InputError
 from ..core.util import os_name, run
 from ..i18n import tr
-from ..netinfo.model import KIND_WIFI, HostNetwork, mac_is_null
+from ..netinfo.linux import SYS_NET
+from ..netinfo.model import KIND_VIRTUAL, KIND_WIFI, HostNetwork, mac_is_null
 
 FORMAT_VERSION = 2
 DEFAULT_DIR = Path.home() / ".netdiag" / "snapshots"
@@ -88,7 +89,34 @@ def _route_lines(hn: HostNetwork) -> List[str]:
     return out
 
 
-def _model_sources(hn: HostNetwork) -> Sources:
+def _container_ports(hn: HostNetwork) -> List[str]:
+    """The adapters that containers and VMs plug into a bridge of this PC.
+
+    Each has a random name and lives as long as its container. The kernel gives
+    the other virtual adapters, such as a VLAN, a DEVTYPE. One with an IPv4
+    address was set up by somebody.
+    """
+    return sorted(
+        i.name
+        for i in hn.interfaces
+        if i.kind == KIND_VIRTUAL
+        and not i.ipv4
+        and (SYS_NET / i.name / "brport").exists()
+        and "DEVTYPE=" not in (_read(SYS_NET / i.name / "uevent") or "")
+    )
+
+
+def _container_bridges(hn: HostNetwork, ports: List[str]) -> List[str]:
+    """The bridges that only containers use, such as ``docker0``: up while one runs."""
+    return sorted(
+        i.name
+        for i in hn.interfaces
+        if (SYS_NET / i.name / "bridge").exists()
+        and {p.name for p in (SYS_NET / i.name / "brif").glob("*")} <= set(ports)
+    )
+
+
+def _model_sources(hn: HostNetwork, container_bridges: List[str]) -> Sources:
     sources: Sources = dict.fromkeys(MODEL_SOURCES)
     if hn.interfaces:  # none at all means the collection itself failed
         sources["interfaces"] = _text(_interface_lines(hn))
@@ -101,7 +129,10 @@ def _model_sources(hn: HostNetwork) -> Sources:
     # Neighbours are a cache: entries come and go. Only an address whose MAC
     # changed is a change (see the diff), so state and age are left out.
     sources["neighbours"] = _text(
-        f"{n.ip} {n.mac}" for n in netinfo.neighbors() if not mac_is_null(n.mac)
+        f"{n.ip} {n.mac}"
+        for n in netinfo.neighbors()
+        # The next container gets the address of the last one, with a new MAC.
+        if not mac_is_null(n.mac) and n.interface not in container_bridges
     )
     return sources
 
@@ -166,7 +197,9 @@ def capture() -> Dict:
             )
         )
     hn = netinfo.collect()
-    sources = _model_sources(hn)
+    ports = _container_ports(hn)
+    bridges = _container_bridges(hn, ports)
+    sources = _model_sources(hn, bridges)
     sources["hosts"] = _config_lines(_read(Path("/etc/hosts")))
     if kind == "linux":
         sources.update(_linux_sources())
@@ -178,6 +211,8 @@ def capture() -> Dict:
         "platform": platform.platform(),
         "collector": hn.source,
         "errors": list(hn.errors),
+        "container_ports": ports,
+        "container_bridges": bridges,
         "sources": sources,
     }
 

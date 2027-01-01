@@ -380,7 +380,9 @@ duplex, MTU, MAC), IPv4 addresses and IPv6 prefixes, routes, DNS servers
 file; on Linux also IPv6 routes, a few
 network sysctls and the listening TCP addresses. `snapshot diff NAME` compares
 them as sets of stable lines: counters, lease times, ARP states, IPv6 privacy
-addresses, Wi-Fi rates and line order never count as a change, and an ARP
+addresses, Wi-Fi rates and line order never count as a change. Nor do the
+adapters of containers and VMs on a bridge, or the state of a bridge that only
+they use (`docker0`); its addresses and routes do. An ARP
 entry counts only when the same address answers with another MAC. Exit codes:
 0 no change, 2 changed, 3 nothing changed but a part could not be compared
 (read on one side only), 4 no such snapshot, a damaged one, one saved before

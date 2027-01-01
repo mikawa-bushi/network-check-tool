@@ -10,6 +10,7 @@ from netdiag.cli import main
 from netdiag.core.util import CommandResult
 from netdiag.netinfo.model import (
     KIND_ETHERNET,
+    KIND_VIRTUAL,
     Address,
     HostNetwork,
     Interface,
@@ -177,3 +178,153 @@ def test_save_refuses_and_exits_3_when_nothing_could_be_read(
     assert code == 3
     assert "nothing was saved" in err and "Traceback" not in err
     assert not (tmp_path / "empty.json").exists()
+
+
+class _DockerPc:
+    """A PC with Docker, as iproute2 and ``/sys/class/net`` show it."""
+
+    def __init__(self, state, sys_net):
+        self.state, self.sys_net = state, sys_net
+        self.idle_routes6 = state["ip -6 route show"]
+        self.run_containers()
+
+    def _sysfs(self, name, *folders, uevent=""):
+        for folder in folders:
+            (self.sys_net / name / folder).mkdir(parents=True, exist_ok=True)
+        (self.sys_net / name / "uevent").write_text(f"{uevent}INTERFACE={name}\n")
+
+    def _bridge(self, name, ports):
+        self._sysfs(name, "bridge", "brif", uevent="DEVTYPE=bridge\n")
+        for port in (self.sys_net / name / "brif").iterdir():
+            port.rmdir()
+        for port in ports:
+            self._sysfs(name, f"brif/{port}")
+
+    def run_containers(self, *veths, mtu=1500, subnet="172.17.0.1"):
+        hn = _linux_host()
+        hn.interfaces.append(
+            Interface(
+                name="docker0",
+                kind=KIND_VIRTUAL,
+                up=bool(veths),
+                mtu=mtu,
+                speed_mbps=10000.0 if veths else None,
+                mac="02:42:00:00:00:01",
+                addresses=[
+                    Address(subnet, 16),
+                    Address("fe80::42:ff:fe00:1", 64, family=6),
+                ],
+            )
+        )
+        linkdown = "" if veths else " linkdown"
+        routes6 = f"fe80::/64 dev docker0 proto kernel metric 256{linkdown}\n"
+        for n, veth in enumerate(veths):
+            hn.interfaces.append(
+                Interface(
+                    name=veth,
+                    kind=KIND_VIRTUAL,
+                    up=True,
+                    mtu=mtu,
+                    mac=f"4e:00:00:00:00:{n:02x}",
+                    addresses=[Address(f"fe80::{n + 1}", 64, family=6)],
+                )
+            )
+            routes6 += f"fe80::/64 dev {veth} proto kernel metric 256\n"
+            self._sysfs(veth, "brport")
+        self._bridge("docker0", veths)
+        self.state["hn"] = hn
+        self.state["ip -6 route show"] = self.idle_routes6 + routes6
+        self.state["neigh"] = [
+            Neighbor("192.0.2.1", "cc:1a:fa:c0:a0:6e", "reachable", "eth0"),
+            *(
+                Neighbor(
+                    f"172.17.0.{n + 2}",
+                    f"de:{n:02x}:00:00:00:{len(veths):02x}",
+                    "reachable",
+                    "docker0",
+                )
+                for n in range(len(veths))
+            ),
+        ]
+
+
+@pytest.fixture
+def docker_pc(linux_pc, monkeypatch, tmp_path):
+    sys_net = tmp_path / "sys"
+    monkeypatch.setattr(cap, "SYS_NET", sys_net)
+    monkeypatch.setattr(
+        cap, "_read", lambda p: p.read_text() if sys_net in p.parents else None
+    )
+    return _DockerPc(linux_pc, sys_net)
+
+
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ([], ["veth5a9008f"]),
+        (["veth5a9008f"], []),
+        (["veth5a9008f"], ["vethb01c2d3", "vethe4f5a6b"]),
+    ],
+    ids=["start", "stop", "replace"],
+)
+def test_containers_that_come_and_go_are_not_changes(docker_pc, capsys, before, after):
+    docker_pc.run_containers(*before)
+    assert _run(capsys, "save", "ok")[0] == 0
+    docker_pc.run_containers(*after)
+    code, out, _ = _run(capsys, "diff", "ok")
+    assert code == 0, out
+
+
+def test_a_snapshot_from_0_7_1_taken_with_a_container_still_compares(
+    docker_pc, capsys, tmp_path
+):
+    docker_pc.run_containers("veth5a9008f")
+    assert _run(capsys, "save", "ok")[0] == 0
+    saved = tmp_path / "ok.json"
+    snap = json.loads(saved.read_text(encoding="utf-8"))
+    for key in ("container_ports", "container_bridges"):
+        del snap[key]
+    saved.write_text(json.dumps(snap), encoding="utf-8")
+    docker_pc.run_containers()
+    code, out, _ = _run(capsys, "diff", "ok")
+    assert code == 0, out
+
+
+def test_a_new_subnet_on_the_container_bridge_is_a_change(docker_pc, capsys):
+    assert _run(capsys, "save", "ok")[0] == 0
+    docker_pc.run_containers("veth5a9008f", subnet="192.0.2.1", mtu=1400)
+    code, out, _ = _run(capsys, "diff", "ok", "--format", "json")
+    assert code == 2
+    changed = {c["key"]: c for c in json.loads(out)["changed"]}
+    assert set(changed) == {"interfaces", "addresses"}
+    assert changed["addresses"]["added"] == ["docker0 192.0.2.1/16"]
+    assert changed["interfaces"]["added"] == [
+        "docker0: up 10000 Mb/s mtu 1400 mac 02:42:00:00:00:01"
+    ]
+
+
+def test_a_bridge_with_a_network_card_still_reports_its_link(docker_pc, capsys):
+    docker_pc._bridge("docker0", ["eth0"])
+    assert _run(capsys, "save", "ok")[0] == 0
+    docker_pc.state["hn"].interfaces[1].up = True
+    code, out, _ = _run(capsys, "diff", "ok", "--format", "json")
+    assert code == 2
+    assert [c["key"] for c in json.loads(out)["changed"]] == ["interfaces"]
+
+
+def test_a_virtual_adapter_with_an_address_of_its_own_is_configuration(
+    docker_pc, capsys
+):
+    assert _run(capsys, "save", "ok")[0] == 0
+    docker_pc.run_containers("veth5a9008f")
+    docker_pc.state["hn"].interfaces[2].addresses = [Address("198.51.100.1", 24)]
+    code, out, _ = _run(capsys, "diff", "ok")
+    assert code == 2 and "veth5a9008f 198.51.100.1/24" in out
+
+
+def test_a_vlan_added_to_the_container_bridge_is_a_change(docker_pc, capsys):
+    assert _run(capsys, "save", "ok")[0] == 0
+    docker_pc.run_containers("eth0.10")
+    docker_pc._sysfs("eth0.10", "brport", uevent="DEVTYPE=vlan\n")
+    code, out, _ = _run(capsys, "diff", "ok")
+    assert code == 2 and "+ eth0.10: up" in out

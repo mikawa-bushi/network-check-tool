@@ -4,6 +4,14 @@ All notable changes to the `netdiag` package are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- `snapshot diff` no longer reports a container that started or stopped as a
+  change. Each one has an adapter with a random name, and `docker0` is up only
+  while a container runs. The same goes for a VM on a bridge. A new bridge, such
+  as the one `docker compose` adds, is still a change: its subnet can hide the
+  devices of a line. Snapshots saved by 0.7.1 compare without saving them again.
+
 ## [0.7.1] - 2027-01-01
 
 Fixes for problems found by running 0.7.0 on a real PC: runs that did not end

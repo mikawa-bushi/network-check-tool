@@ -8,8 +8,9 @@ reported as not compared, never as everything added or removed.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from ..i18n import Text, render, tr
 from .capture import MODEL_SOURCES
@@ -150,9 +151,48 @@ def _lines(text: str) -> List[str]:
     return [ln for ln in text.splitlines() if ln.strip()]
 
 
-def _set_diff(old: str, new: str) -> Tuple[List[str], List[str]]:
-    a, b = set(_lines(old)), set(_lines(new))
-    return sorted(b - a), sorted(a - b)
+# The sources whose lines name an adapter.
+_ADAPTER_SOURCES = (*MODEL_SOURCES, "routes6")
+# How Docker names the adapter of a container.
+_DOCKER_PORT = re.compile(r"^(veth[0-9a-f]{7}):", re.MULTILINE)
+# What a bridge shows only while a container runs, or until the next restart.
+_BRIDGE_STATE = re.compile(r"(?<=:) (up|down)\b| \S+ Mb/s| mac \S+| linkdown\b")
+
+
+def _container_ports(snap: Dict) -> List[str]:
+    if "container_ports" in snap:
+        return snap["container_ports"]
+    # 0.7.1 and older did not save which adapters belonged to a container.
+    return _DOCKER_PORT.findall(snap.get("sources", {}).get("interfaces") or "")
+
+
+def _container_filter(baseline: Dict, current: Dict) -> Callable[[str], Optional[str]]:
+    """What to compare of a line that names an adapter: None for a container's
+    own adapter, and a container bridge without its state."""
+    ports = {*_container_ports(baseline), *_container_ports(current)}
+    bridges = set(current.get("container_bridges", ()))
+    bridges &= set(baseline.get("container_bridges", bridges))
+
+    def settled(line: str) -> Optional[str]:
+        dev = re.search(r" dev (\S+)", line)
+        name = dev.group(1) if dev else line.split()[0].rstrip(":")
+        if name in ports:
+            return None
+        if name in bridges:
+            return None if "fe80::/64" in line else _BRIDGE_STATE.sub("", line)
+        return line
+
+    return settled
+
+
+def _set_diff(
+    old: str, new: str, settled: Callable[[str], Optional[str]]
+) -> Tuple[List[str], List[str]]:
+    a = {settled(ln): ln for ln in _lines(old)}
+    b = {settled(ln): ln for ln in _lines(new)}
+    added = sorted(b[k] for k in b.keys() - a.keys() if k is not None)
+    removed = sorted(a[k] for k in a.keys() - b.keys() if k is not None)
+    return added, removed
 
 
 def _keyed_diff(old: str, new: str) -> Tuple[List[str], List[str]]:
@@ -179,6 +219,7 @@ def diff_snapshots(baseline: Dict, current: Dict) -> SnapshotDiff:
     collector_changed = baseline.get("collector") != current.get("collector")
     diffs: List[SourceDiff] = []
     not_compared: List[NotCompared] = []
+    settled = _container_filter(baseline, current)
     for key in sorted(set(base_src) | set(cur_src)):
         spec = SOURCES.get(key)
         label = render(spec.label) if spec else key
@@ -189,8 +230,12 @@ def diff_snapshots(baseline: Dict, current: Dict) -> SnapshotDiff:
         if old is None or new is None or stale:
             not_compared.append(NotCompared(key, label, _why_not(old, new, stale)))
             continue
-        compare = _keyed_diff if spec and spec.keyed else _set_diff
-        added, removed = compare(old, new)
+        if spec and spec.keyed:
+            added, removed = _keyed_diff(old, new)
+        else:
+            added, removed = _set_diff(
+                old, new, settled if key in _ADAPTER_SOURCES else str
+            )
         diffs.append(
             SourceDiff(
                 key=key,
