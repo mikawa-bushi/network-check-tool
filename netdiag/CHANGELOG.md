@@ -18,6 +18,9 @@ All notable changes to the `netdiag` package are documented in this file.
   more. `ping` and `check` now say how many answers came too late. If no other
   answer came, `check` asks for a longer `--timeout` instead of blaming the
   cable, the power or the subnet.
+- Two devices on one IP address are found with a `--timeout` below 1 s too. The
+  second answer to a ping counted as a duplicate only within twice the timeout.
+  Now it does for 2 s or more, as with the default.
 
 ## [0.7.1] - 2027-01-01
 
