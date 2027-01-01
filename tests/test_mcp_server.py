@@ -571,6 +571,11 @@ _LEAVES_ONE_BEHIND = """
 echo "pid $$" >&2
 wait
 """
+_MISSES_THE_FIRST = """
+trap 'trap - INT' INT
+echo "pid $$" >&2
+while :; do sleep 0.1; done
+"""
 
 
 def _program(tmp_path, script):
@@ -586,8 +591,9 @@ def _program(tmp_path, script):
         (_STUBBORN, "GRACE=0.2", "cancel"),
         (_STUBBORN, "GRACE=600", "second signal"),
         (_LEAVES_ONE_BEHIND, "GRACE=600", "cancel"),
+        (_MISSES_THE_FIRST, "GRACE=600", "cancel"),
     ],
-    ids=["after the grace period", "at the second signal", "left behind"],
+    ids=["after the grace period", "at the second signal", "left behind", "missed"],
 )
 def test_what_does_not_stop_is_killed(agent, tmp_path, script, grace, how):
     a = agent("-c", _WITH, _program(tmp_path, script), grace, "_LOOK=0.1")

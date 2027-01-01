@@ -313,8 +313,10 @@ class _Worker:
 
     def _look_around(self, running: _Call) -> None:
         now = time.monotonic()
-        if now >= running.kill_at:
-            self._signal(running, signal.SIGKILL)
+        if running.cancelled:
+            # Ctrl-C again: Python drops one that comes at a bad moment of its start.
+            over = now >= running.kill_at
+            self._signal(running, signal.SIGKILL if over else signal.SIGINT)
         with self._changed:
             calls = self._calls()
         for call in calls:
