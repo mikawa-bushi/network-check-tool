@@ -11,7 +11,7 @@ from ..core import ExitCode, InputError
 from ..i18n import Text, tr
 from ..inventory import devices_to_csv, parse_ports
 from ._app import Progress, cli, color_wanted, echo, write_output
-from ._parser import Choice, File, argument, option
+from ._parser import Choice, File, FloatRange, IntRange, argument, option
 
 
 @cli.command()
@@ -26,13 +26,13 @@ from ._parser import Choice, File, argument, option
 )
 @option(
     "--count",
-    type=int,
+    type=IntRange(min=1),
     default=2,
     help=Text("1アドレスあたりのping回数", "Pings per address."),
 )
 @option(
     "--timeout",
-    type=float,
+    type=FloatRange(min=0, min_open=True),
     default=1.0,
     help=Text("応答待ち[秒]", "Seconds to wait for replies."),
 )
@@ -53,7 +53,7 @@ from ._parser import Choice, File, argument, option
 )
 @option(
     "--max-hosts",
-    type=int,
+    type=IntRange(min=1),
     default=512,
     help=Text("走査するアドレス数の上限", "Upper bound on addresses to sweep."),
 )

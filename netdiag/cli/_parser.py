@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import difflib
 import inspect
+import math
 import os
 import shutil
 import stat
@@ -167,8 +168,16 @@ class _Number(ParamType):
             raise BadParameter(f"{value!r} is not a valid {self.name}.") from None
 
 
+def _finite(value: Any) -> float:
+    """``float``, without the ``nan`` and ``inf`` that Python reads as numbers."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{value!r} is not finite")
+    return number
+
+
 INT = _Number(int, "integer")
-FLOAT = _Number(float, "float")
+FLOAT = _Number(_finite, "float")
 
 
 class _Range(_Number):
@@ -185,7 +194,6 @@ class _Range(_Number):
 
     def convert(self, value: Any) -> Any:
         rv = super().convert(value)
-        # Written as comparisons that fail for NaN, so NaN passes, as in click.
         too_low = self.min is not None and (
             rv <= self.min if self.min_open else rv < self.min
         )
@@ -214,7 +222,7 @@ class FloatRange(_Range):
         max: Optional[float] = None,
         min_open: bool = False,
     ) -> None:
-        super().__init__(float, "float range", min, max, min_open)
+        super().__init__(_finite, "float range", min, max, min_open)
 
 
 class Choice(ParamType):
