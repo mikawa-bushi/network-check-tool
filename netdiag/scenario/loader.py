@@ -17,7 +17,9 @@ The loader is the input boundary: anything it cannot use raises
 
 from __future__ import annotations
 
+import difflib
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,7 +27,8 @@ from typing import Any, Dict, List, Optional
 
 import tomllib
 
-from ..core import InputError
+from .. import probes  # noqa: F401  (registers the built-in probes)
+from ..core import InputError, all_probes, get_probe
 from ..i18n import tr
 
 
@@ -112,6 +115,30 @@ _FIELD_TO_CONFIG = {
     "url": {"http": "http_url", "tls": "tls_target"},
 }
 
+# Every key netdiag's checks read, in a check or in ``config``.
+_WHOLE_NUMBERS = ("count", "tcp_attempts", "max_hops")
+_SECONDS = (
+    "interval",
+    "ping_timeout",
+    "duration",
+    "tcp_timeout",
+    "dns_timeout",
+    "http_timeout",
+    "tls_timeout",
+)
+_SETTINGS = (
+    *_WHOLE_NUMBERS,
+    *_SECONDS,
+    "internet",
+    "external_ip",
+    "dns_name",
+    "tcp_targets",
+    "http_url",
+    "tls_target",
+    "trace_target",
+    "target",
+)
+
 # Probes that only make sense when the network should reach the internet; a
 # scenario that lists one of them turns internet checks on.
 _INTERNET_PROBES = {"external", "dns", "dualstack"}
@@ -123,6 +150,71 @@ def _bad(source: str, ja: str, en: str) -> InputError:
 
 def _kind(value: Any) -> str:
     return type(value).__name__
+
+
+def _unknown_key(
+    source: str, where: str, key: Any, valid: List[str], more: str = ""
+) -> InputError:
+    close: List[str] = []
+    if key not in _FIELD_TO_CONFIG:  # spelled right, but for another check
+        close = difflib.get_close_matches(str(key), [*valid, *_SETTINGS], n=1)
+    hint_ja = f"{close[0]} のことですか？ " if close else ""
+    hint_en = f"did you mean {close[0]}? " if close else ""
+    names = ", ".join(valid)
+    return _bad(
+        source,
+        f"{where}: 不明な項目: {key}（{hint_ja}使える項目: {names}"
+        + (f"、{more} に書ける項目" if more else "")
+        + "）",
+        f"{where}: unknown key: {key} ({hint_en}valid keys: {names}"
+        + (f", and those of {more}" if more else "")
+        + ")",
+    )
+
+
+def _number(value: Any, whole: bool) -> Optional[float]:
+    """*value* as a number above 0, or None when it is not one."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number) or number <= 0:
+        return None
+    if whole:
+        return int(number) if number.is_integer() else None
+    return number
+
+
+def _read_numbers(cfg: Dict[str, Any], source: str, where: str) -> Dict[str, Any]:
+    """*cfg* with its counts and seconds as numbers. One left empty is not set."""
+    out: Dict[str, Any] = {}
+    for key, value in cfg.items():
+        whole = key in _WHOLE_NUMBERS
+        if whole or key in _SECONDS:
+            if value is None:
+                continue
+            number = _number(value, whole)
+            if number is None:
+                wanted_ja = "1以上の整数" if whole else "0より大きい秒数"
+                wanted_en = (
+                    "a whole number of 1 or more"
+                    if whole
+                    else "a number of seconds above 0"
+                )
+                raise _bad(
+                    source,
+                    f"{where}: {key} は{wanted_ja}で書いてください（{value!r} は使えません）",
+                    f"{where}: {key} must be {wanted_en}, not {value!r}",
+                )
+            value = number
+        out[key] = value
+    return out
+
+
+def _is_plugin(cls: Optional[type]) -> bool:
+    return cls is not None and not cls.__module__.startswith("netdiag.")
 
 
 def _parse_check(n: int, item: Any, source: str) -> ScenarioCheck:
@@ -142,15 +234,27 @@ def _parse_check(n: int, item: Any, source: str) -> ScenarioCheck:
             f"check #{n}: missing 'probe' (the check name)",
         )
     probe = probe.strip()
+    where = tr(f"チェック #{n}（{probe}）", f"check #{n} ({probe})")
+    # A plugin's check reads keys of its own. A check name nobody knows is
+    # reported later, as that.
+    cls = get_probe(probe)
+    any_key = cls is None or _is_plugin(cls)
     cfg: Dict[str, Any] = {}
     for field_name, value in item.items():
         if field_name in ("probe", "label"):
             continue
-        # Translate well-known shorthand to config keys; otherwise pass through.
-        key = _FIELD_TO_CONFIG.get(field_name, {}).get(probe, field_name)
+        # Translate well-known shorthand to config keys.
+        shorthand = _FIELD_TO_CONFIG.get(field_name, {})
+        key = shorthand.get(probe, field_name)
+        known = probe in shorthand if shorthand else field_name in _SETTINGS
+        if not known and not any_key:
+            own = [f for f, by_probe in _FIELD_TO_CONFIG.items() if probe in by_probe]
+            raise _unknown_key(source, where, field_name, ["label", *own], "config")
         if probe == "tcp" and field_name == "target" and not isinstance(value, list):
             value = [value]
         cfg[key] = value
+    if not any_key:
+        cfg = _read_numbers(cfg, source, where)
     label = item.get("label")
     return ScenarioCheck(
         probe=probe, label=None if label is None else str(label), config=cfg
@@ -213,7 +317,11 @@ def parse_scenario(raw: Any, source: str = "scenario") -> Scenario:
             f"'config' は「count: 50」の形で書いてください（今は {_kind(config)}）",
             f"'config' must be a mapping (key: value), got a {_kind(config)}",
         )
-    config = dict(config)
+    if not any(_is_plugin(cls) for cls in all_probes().values()):
+        for key in config:
+            if key not in _SETTINGS:
+                raise _unknown_key(source, "config", key, list(_SETTINGS))
+    config = _read_numbers(config, source, "config")
     _fold_tcp_targets(checks, config)
     devices: List[Any] = []
     if raw.get("devices"):
@@ -239,7 +347,6 @@ def parse_scenario(raw: Any, source: str = "scenario") -> Scenario:
 
 
 def _check_names(scenario: Scenario, source: str) -> None:
-    from .. import probes  # noqa: F401  (registers the built-in probes)
     from ..diagnosis import Engine
 
     for p in scenario.passes():
