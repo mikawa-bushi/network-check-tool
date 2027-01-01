@@ -8,6 +8,7 @@ Implemented with stdlib only (socket + ssl + http.client).
 from __future__ import annotations
 
 import http.client
+import io
 import socket
 import ssl
 import time
@@ -50,6 +51,32 @@ def _request_target(parsed) -> str:
     if parsed.query:
         path += "?" + quote(parsed.query, safe="/%:@!$&'()*+,;=-._~?")
     return path
+
+
+class _AnswerWithin(io.RawIOBase):
+    """What arrives on *sock* in the next *timeout* seconds.
+
+    A socket's own timeout starts again with every byte, so a server that
+    sends them one at a time would hold the check for hours.
+    """
+
+    def __init__(self, sock: socket.socket, timeout: float) -> None:
+        self._sock = sock
+        self._deadline = time.monotonic() + timeout
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("timed out")
+        self._sock.settimeout(left)
+        return self._sock.recv_into(buffer)
+
+    def makefile(self, _mode: str) -> io.BufferedReader:
+        """Called by HTTPResponse, which takes a socket."""
+        return io.BufferedReader(self)
 
 
 def _timed_get(url: str, timeout: float = 5.0) -> Dict:
@@ -108,7 +135,8 @@ def _timed_get(url: str, timeout: float = 5.0) -> Dict:
                 "Connection": "close",
             },
         )
-        resp = conn.getresponse()
+        resp = http.client.HTTPResponse(_AnswerWithin(sock, timeout), method="GET")
+        resp.begin()
         phases["ttfb_ms"] = round((time.perf_counter() - t0) * 1000, 1)
         info["status_code"] = resp.status
         info["location"] = resp.getheader("Location")
