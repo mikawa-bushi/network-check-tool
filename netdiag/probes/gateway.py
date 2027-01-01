@@ -21,7 +21,13 @@ from ..core import CheckResult, Context, Probe, register
 from ..i18n import Text, tr
 from ..measure import PingStats, ping, tcp_connect_once
 from ..netinfo import Neighbor
-from ._common import classify_latency, oscmd, ping_settings, ping_summary
+from ._common import (
+    classify_latency,
+    oscmd,
+    ping_settings,
+    ping_summary,
+    why_silent,
+)
 from .device import l2_evidence
 
 
@@ -172,8 +178,8 @@ class GatewayProbe(Probe):
             return CheckResult.warn(
                 self.name,
                 tr(
-                    f"ゲートウェイ {gw} はpingに応答しませんが存在します（{present}）— ICMP無効/フィルタの可能性",
-                    f"default gateway {gw} does not answer ping, but is present ({present}) — ICMP disabled or filtered?",
+                    f"ゲートウェイ {gw} はpingに応答しませんが存在します（{present}）— {why_silent(st)}",
+                    f"default gateway {gw} does not answer ping, but is present ({present}) — {why_silent(st)}",
                 ),
                 metrics=metrics,
                 detail=detail,

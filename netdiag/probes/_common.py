@@ -78,6 +78,8 @@ def ping_summary(st: PingStats) -> str:
                 f"（95%上限 {fmt_pct(upper)}）", f" (95% upper {fmt_pct(upper)})"
             )
         parts.append(loss)
+    if st.late:
+        parts.append(tr(f"時間切れ後の応答 {st.late}", f"{st.late} too late"))
     r = st.rtt
     if r is not None:
         parts.append(
@@ -91,6 +93,15 @@ def ping_summary(st: PingStats) -> str:
     if st.duplicates:
         parts.append(tr(f"重複応答 {st.duplicates}", f"{st.duplicates} DUP"))
     return sep.join(parts)
+
+
+def why_silent(st: PingStats) -> str:
+    """The likely reason a device that is there got no ping through."""
+    if st.late:
+        return tr(
+            "応答が待ち時間（--timeout）より遅い", "answers came after the --timeout"
+        )
+    return tr("ICMP無効/フィルタの可能性", "ICMP disabled or filtered?")
 
 
 def classify_latency(st: PingStats, on_link: bool) -> Optional[str]:

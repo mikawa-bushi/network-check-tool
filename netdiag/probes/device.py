@@ -39,6 +39,7 @@ from ._common import (
     ping_settings,
     ping_summary,
     stop_asked,
+    why_silent,
 )
 
 
@@ -510,8 +511,8 @@ class ReachProbe(Probe):
                 return CheckResult.warn(
                     self.name,
                     tr(
-                        f"pingに応答しませんが、{answers}には応答（機器は存在）—{mac_txt} ICMP無効/フィルタの可能性",
-                        f"no ping reply, but it answers {answers} (device is present) —{mac_txt} ICMP disabled/filtered?",
+                        f"pingに応答しませんが、{answers}には応答（機器は存在）—{mac_txt} {why_silent(st)}",
+                        f"no ping reply, but it answers {answers} (device is present) —{mac_txt} {why_silent(st)}",
                     ),
                     metrics=metrics,
                     detail=detail,

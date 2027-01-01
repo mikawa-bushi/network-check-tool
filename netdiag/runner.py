@@ -33,6 +33,7 @@ from . import netinfo
 from . import probes as _probes  # noqa: F401  -- registers built-in probes
 from .core import CheckResult, Context, Probe, Status, get_probe, register
 from .diagnosis import Diagnosis, Engine
+from .diagnosis.rules import only_late_replies
 from .diagnosis.scope import ANSWERS, Scope, Seen, Sighting, scopes
 from .i18n import Text, get_language, tr
 from .inventory import Device
@@ -112,7 +113,7 @@ class DeviceReport:
         elif path in ("route.self", "route.loopback") or reach is None:
             pass  # nothing went over the network
         elif _no_sign_of_life(reach, ports):
-            seen = Seen.SILENT
+            seen = Seen.LOSS if only_late_replies(reach) else Seen.SILENT
         elif reach.code == "reach.loss":
             seen = Seen.LOSS
         elif reach.status not in (Status.SKIP, Status.UNKNOWN):
