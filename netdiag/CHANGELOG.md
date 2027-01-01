@@ -11,6 +11,13 @@ All notable changes to the `netdiag` package are documented in this file.
   while a container runs. The same goes for a VM on a bridge. A new bridge, such
   as the one `docker compose` adds, is still a change: its subnet can hide the
   devices of a line. Snapshots saved by 0.7.1 compare without saving them again.
+- `--timeout` of `ping`, `check`, `scan` and `soak`, and `ping_timeout` in a
+  scenario, mean the same however netdiag pings: an answer that takes longer is
+  lost. The ICMP socket waited at least 50 ms whatever was asked, and took some
+  later answers too. The OS `ping`, used for IPv6, took answers for a second or
+  more. `ping` and `check` now say how many answers came too late. If no other
+  answer came, `check` asks for a longer `--timeout` instead of blaming the
+  cable, the power or the subnet.
 
 ## [0.7.1] - 2027-01-01
 

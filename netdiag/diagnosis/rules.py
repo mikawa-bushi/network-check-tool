@@ -14,6 +14,7 @@ from typing import Dict, List, Optional, Tuple
 
 from ..core import CheckResult, Status, get_probe
 from ..i18n import tr
+from ..measure.icmp import LATE_REPLY
 
 
 def advice_for(
@@ -26,11 +27,30 @@ def advice_for(
     cls = get_probe(name) if name else None
     if cls is None:
         return (result.summary if result is not None else ""), []
+    if result is not None and only_late_replies(result):
+        return (
+            tr(
+                "相手はpingに応答していますが、待ち時間（--timeout）より遅れて届いています。",
+                "It does answer ping, but later than the --timeout.",
+            ),
+            [
+                tr(
+                    "--timeout を長くして（既定は1秒）測り直す",
+                    "Measure again with a longer --timeout (the default is 1 s)",
+                )
+            ],
+        )
     try:
         means, steps = cls().advice(result, by_name or {})
     except Exception:  # a buggy advice() must not hide the diagnosis itself
         means, steps = "", []
     return means, list(steps)
+
+
+def only_late_replies(result: CheckResult) -> bool:
+    """It answered the ping of *result*, but never within the timeout."""
+    ping = result.detail.get("ping") or {}
+    return not ping.get("received") and LATE_REPLY in (ping.get("errors") or {})
 
 
 def explain_failure(

@@ -299,7 +299,8 @@ be written exits 4.
 `net.ipv4.ping_group_range`, macOS), else the OS `ping` command (at most one
 request per 0.2 s unprivileged; netdiag adjusts `--duration` accordingly).
 IPv6 always goes through the OS `ping`. `NETDIAG_PING_METHOD=socket|system`
-forces one.
+forces one. With each of them an answer that takes longer than `--timeout`
+counts as lost. `ping` and `check` show how many came too late.
 
 ## Device lists and scenarios
 

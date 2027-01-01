@@ -63,6 +63,7 @@ SYSTEM_PING_CADENCE = 0.2  # shortest gap unprivileged iputils ping keeps
 _ECHO_REQUEST = 8
 _ECHO_REPLY = 0
 _MAGIC = b"NDGP"
+LATE_REPLY = "late reply (after timeout)"  # a key of PingStats.errors
 
 
 @dataclass
@@ -101,6 +102,11 @@ class PingStats:
     @property
     def any_reply(self) -> bool:
         return self.received > 0
+
+    @property
+    def late(self) -> int:
+        """Lost requests whose answer did come, after the timeout."""
+        return self.errors.get(LATE_REPLY, 0)
 
     def add_error(self, message: str) -> None:
         key = message.strip() or "error"
@@ -192,7 +198,8 @@ def ping_many(
 
     Uses the ICMP socket when available, else the system ``ping``
     (``NETDIAG_PING_METHOD=socket|system`` overrides). ``family`` 4/6 forces
-    an address family.
+    an address family. An answer that takes longer than *timeout* is a lost
+    request with either method.
 
     Ctrl-C in the calling thread, or setting *stop*, stops every pinger within
     about a second.
@@ -450,7 +457,7 @@ class _SocketPinger:
         self.jobs = jobs
         self.count = count
         self.interval = max(0.001, interval)
-        self.timeout = max(0.05, timeout)
+        self.timeout = timeout
         self.size = max(len(_MAGIC) + 8, DEFAULT_SIZE)
         self.min_gap = 1.0 / MAX_PPS
         self.on_sample = on_sample
@@ -538,7 +545,7 @@ class _SocketPinger:
                 if self.keep_rtts:
                     s.rtts_ms = [self.rtts[j][r] for r in sorted(self.rtts[j])]
                 if self.late[j]:
-                    s.errors["late reply (after timeout)"] = self.late[j]
+                    s.errors[LATE_REPLY] = self.late[j]
         return stats
 
     def _emit(self, j: int, wall: float, rtt: Optional[float], err: Optional[str]):
@@ -570,7 +577,8 @@ class _SocketPinger:
             if now - sent_p > self.timeout:
                 del self.outstanding[k]
                 self._emit(k % len(self.addrs), sent_w, None, err)
-        horizon = now - 2 * self.timeout
+        # Two devices on one IP may answer well apart, however short the timeout.
+        horizon = now - 2 * max(0.05, self.timeout)
         for k, t in list(self.answered.items()):
             if t < horizon:
                 del self.answered[k]
@@ -609,6 +617,10 @@ class _SocketPinger:
                 continue
             sent_p, sent_w, _err = entry
             self.answered[k] = t_recv
+            if t_recv - sent_p > self.timeout:
+                self.late[j] += 1  # it came before _expire looked
+                self._emit(j, sent_w, None, None)
+                continue
             rtt = (t_recv - sent_p) * 1000.0
             if self.keep_rtts:
                 self.rtts[j][k // n] = rtt
@@ -846,7 +858,7 @@ class _StreamRun:
         if 0 <= i < self.n:
             self.anchor = sent - i * self.cadence
         if i in self.settled or rtt > self.timeout * 1000.0:
-            self.total.add_error("late reply (after timeout)")
+            self.total.add_error(LATE_REPLY)
             self._settle(i, sent, None, None)
         else:
             self._settle(i, sent, rtt, None)
@@ -943,7 +955,7 @@ def build_ping_args(
     elif os_name == "macos":
         # -W is milliseconds on macOS; -i below 0.1s needs root.
         args = ["ping", "-n", "-c", str(count), "-i", pace]
-        args += ["-W", str(int(timeout * 1000))]
+        args += ["-W", str(max(1, math.ceil(timeout * 1000)))]
     else:
         # Linux iputils: -W is seconds; non-root interval floor is 0.2s on older builds.
         args = ["ping", *fam, "-n", "-c", str(count), "-i", pace]
@@ -1025,7 +1037,11 @@ def system_ping(
     size: Optional[int] = None,
     family: Optional[int] = None,
 ) -> PingStats:
-    """Ping via the OS ``ping`` command and parse the output."""
+    """Ping via the OS ``ping`` command and parse the output.
+
+    ping waits in whole seconds on Linux, so the answers it took after
+    *timeout* are sorted out here.
+    """
     stats = PingStats(
         target=host,
         address=host if _literal_family(host) else None,
@@ -1046,6 +1062,15 @@ def system_ping(
     stats.sent, stats.received, stats.duplicates, stats.rtts_ms, errs = parsed
     for msg, c in errs.items():
         stats.errors[msg] = stats.errors.get(msg, 0) + c
+    answered = len(stats.rtts_ms)
+    stats.rtts_ms = [r for r in stats.rtts_ms if r <= timeout * 1000.0]
+    late = answered - len(stats.rtts_ms)
+    m = _MACOS_LATE_RE.search(text)
+    if m:  # may include late duplicates, which are not in the received count
+        late += min(int(m.group(1)), max(0, stats.received - answered))
+    if late:
+        stats.received -= late
+        stats.errors[LATE_REPLY] = late
     if stats.sent == 0 and not stats.received:
         stats.sent = count
     if not stats.received and not _measured(text):
@@ -1104,6 +1129,8 @@ _POSIX_SUMMARY_RE = re.compile(
     r"(?:,\s+\+(\d+)\s+duplicates)?",
     re.IGNORECASE,
 )
+# macOS ping -W counts a late answer as received but does not print it.
+_MACOS_LATE_RE = re.compile(r"(\d+) packets out of wait time")
 _POSIX_ERROR_RE = re.compile(r"^From\s+\S+?:?\s+(?:icmp_seq=\d+\s+)?(.+?)\s*$")
 
 
