@@ -578,7 +578,7 @@ class _SocketPinger:
                 del self.outstanding[k]
                 self._emit(k % len(self.addrs), sent_w, None, err)
         # Two devices on one IP may answer well apart, however short the timeout.
-        horizon = now - 2 * max(0.05, self.timeout)
+        horizon = now - 2 * max(DEFAULT_TIMEOUT, self.timeout)
         for k, t in list(self.answered.items()):
             if t < horizon:
                 del self.answered[k]
