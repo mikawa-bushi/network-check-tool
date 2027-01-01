@@ -152,6 +152,14 @@ def test_damaged_or_old_snapshots_are_usage_errors(
 def test_missing_snapshot_is_a_usage_error(linux_pc, capsys):
     code, _, err = _run(capsys, "diff", "nope")
     assert code == 4 and "no snapshot named 'nope'" in err
+    assert "saved:" not in err
+
+
+def test_a_missing_snapshot_names_the_saved_ones(linux_pc, capsys):
+    for name in ("monday", "ok"):
+        assert _run(capsys, "save", name)[0] == 0
+    code, _, err = _run(capsys, "diff")
+    assert code == 4 and "no snapshot named 'default' (saved: monday, ok)" in err
 
 
 def test_a_device_answering_with_another_mac_is_a_change(linux_pc, capsys):

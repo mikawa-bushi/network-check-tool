@@ -69,12 +69,15 @@ def snapshot_diff(name, fmt):
 
     baseline = snap.load(name)
     if baseline is None:
+        names = ", ".join(snap.list_snapshots())
         raise InputError(
             tr(
-                f"'{name}' という名前のスナップショットはありません。"
-                f"正常なときに 'netdiag snapshot save {name}' を実行してください",
-                f"no snapshot named '{name}'; run 'netdiag snapshot save {name}' "
-                "while the network works",
+                f"'{name}' という名前のスナップショットはありません"
+                + (f"（保存済み: {names}）" if names else "")
+                + f"。正常なときに 'netdiag snapshot save {name}' を実行してください",
+                f"no snapshot named '{name}'"
+                + (f" (saved: {names})" if names else "")
+                + f"; run 'netdiag snapshot save {name}' while the network works",
             )
         )
     current = snap.capture()
