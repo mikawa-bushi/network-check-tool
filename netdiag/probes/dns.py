@@ -198,11 +198,20 @@ class DnsProbe(Probe):
         servers = list(detail.get("resolvers") or [])
         if detail.get("resolver"):
             servers = [detail["resolver"]]
+        replies = detail.get("servers") or []
+        if detail.get("server"):
+            replies = [detail["server"]]
         bad = [
             s["server"]
-            for s in detail.get("servers") or []
+            for s in replies
             if s.get("error") or s.get("rcode") not in _ANSWERED
         ]
+        unknown_name = (
+            code == "dns.failed"
+            and bool(replies)
+            and not bad
+            and not any(s.get("addresses") for s in replies)
+        )
         server = (bad or servers or [tr("<DNSサーバー>", "<resolver-ip>")])[0]
         external = (results or {}).get("external")
         reachable = external is not None and external.status == Status.OK
@@ -227,6 +236,12 @@ class DnsProbe(Probe):
                 "名前解決はできますが遅く、接続のたびに待たされます。",
                 "Names resolve, but slowly, which delays every new connection.",
             )
+        elif unknown_name:
+            means = tr(
+                f"DNSサーバーは正しく応答していますが、{name} のアドレスを知りません — 名前が違うか、このDNSサーバーに登録されていません。",
+                f"The DNS server works but knows no address for {name} — the name is "
+                f"wrong, or not registered on this server.",
+            )
         elif reachable:
             means = tr(
                 "通信はできていますが名前解決ができません — DNSサーバーの問題です。",
@@ -237,9 +252,15 @@ class DnsProbe(Probe):
                 "名前解決ができません — DNSサーバーかその経路の問題です。",
                 "Names don't resolve — a fault in the DNS server or the path to it.",
             )
+        check_name = tr(
+            f"名前 {name} のつづりを確認し、正しければDNSの管理者に登録を確認する",
+            f"Check the spelling of {name}; if it is right, ask whoever runs the "
+            f"DNS server whether it is registered",
+        )
         return (
             means,
-            [
+            [check_name] * unknown_name
+            + [
                 tr(
                     f"DNSサーバーに直接問い合わせる: nslookup {name} {server}",
                     f"Test the resolver directly: nslookup {name} {server}",

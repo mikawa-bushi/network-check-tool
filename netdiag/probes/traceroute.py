@@ -15,6 +15,8 @@ from typing import List, Optional, Set
 from ..core import CheckResult, Context, Probe, register
 from ..core.util import have, run
 from ..i18n import Text, tr
+from ..measure import ping as _ping
+from ._common import ping_settings, ping_summary
 
 # Matches both traceroute ("  1  10.0.0.1 ...") and tracepath (" 1:  10.0.0.1 ...");
 # the optional "?:" handles tracepath's localhost/pmtu discovery line.
@@ -175,15 +177,29 @@ class TracerouteProbe(Probe):
                 detail=detail,
                 code="traceroute.ok",
             )
-        if res.timed_out:
-            last = (
-                tr(
-                    f"ホップ {last_ok['hop']} ({last_ok['ip']}) まで応答",
-                    f"last answer from hop {last_ok['hop']} ({last_ok['ip']})",
-                )
-                if last_ok
-                else tr("応答したホップなし", "no hop answered")
+        last = (
+            tr(
+                f"ホップ {last_ok['hop']} ({last_ok['ip']}) まで応答",
+                f"last answer from hop {last_ok['hop']} ({last_ok['ip']})",
             )
+            if last_ok
+            else tr("応答したホップなし", "no hop answered")
+        )
+        # Many hosts and routers drop the UDP packets of a trace but not a ping.
+        st = _ping(host, **ping_settings(ctx.get))
+        if st.any_reply:
+            return CheckResult.ok(
+                self.name,
+                tr(
+                    f"{host} は ping に応答するので、経路は通じています（{ping_summary(st)}）。トレースに答えない区間があり、経路は途中までしか分かりません（{last}）",
+                    f"{host} answers ping, so the path works ({ping_summary(st)}). "
+                    f"Not every hop answers a trace, so it shows only part of the path ({last})",
+                ),
+                metrics=metrics,
+                detail=detail,
+                code="traceroute.target_answers",
+            )
+        if res.timed_out:
             return CheckResult.unknown(
                 self.name,
                 tr(

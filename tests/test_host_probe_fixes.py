@@ -740,6 +740,40 @@ def test_dns_advice_claims_connectivity_only_when_it_was_measured(resolvers):
     )
 
 
+NO_ADDRESS = [
+    _answer("192.0.2.53", rcode="NXDOMAIN"),
+    _answer("192.0.2.53", addresses=()),
+]
+
+
+@pytest.mark.parametrize("answer", NO_ADDRESS, ids=["no such name", "no address"])
+@pytest.mark.parametrize("chosen", [False, True], ids=["configured", "scenario"])
+def test_a_name_the_dns_server_does_not_know_is_not_its_fault(
+    resolvers, answer, chosen
+):
+    resolvers({"192.0.2.53": answer}, cached=None)
+    asked = {"_resolver": "192.0.2.53"} if chosen else {}
+    diag = run(line_pc(), ["dns"], dns_name="plc1.line.example", **asked)
+    assert by_name(diag)["dns"].status == Status.FAIL
+    assert "knows no address for plc1.line.example" in diag.primary.summary
+    assert "fault in the DNS server" not in diag.primary.summary
+    assert "plc1.line.example" in diag.primary.runbook[0]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        _answer("192.0.2.54", error="timeout"),  # it may be the one that knows
+        _answer("192.0.2.54"),  # it does know: this PC failed to use the answer
+    ],
+    ids=["silent", "knows"],
+)
+def test_one_server_that_does_not_know_a_name_does_not_settle_it(resolvers, other):
+    resolvers({"192.0.2.53": NO_ADDRESS[0], "192.0.2.54": other}, cached=None)
+    diag = run(line_pc(), ["dns"], dns_name="plc1.line.example")
+    assert "knows no address" not in diag.primary.summary
+
+
 # -- ipconfig: one multipath default -------------------------------------------
 
 
