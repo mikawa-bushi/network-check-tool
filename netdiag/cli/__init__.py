@@ -17,6 +17,7 @@ from . import (  # noqa: F401  (imported to register the subcommands)
     cmd_check,
     cmd_collect,
     cmd_learn,
+    cmd_mcp,
     cmd_peer,
     cmd_scan,
     cmd_scenario,
