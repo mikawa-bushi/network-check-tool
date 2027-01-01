@@ -11,7 +11,6 @@ import signal
 import socket
 import subprocess
 import sys
-import textwrap
 import time
 
 import pytest
@@ -20,6 +19,7 @@ from netdiag import netinfo
 from netdiag.cli import main
 from netdiag.core import Status
 from netdiag.inventory import Device
+from netdiag.measure import icmp
 from netdiag.measure.icmp import PingStats
 from netdiag.measure.stats import loss_upper_bound_pct
 from netdiag.netinfo.model import HostNetwork, LinkStats
@@ -620,34 +620,60 @@ def test_live_line_names_the_cell_it_summarises(
     assert stamps and set(stamps) <= lossy
 
 
+@pytest.mark.parametrize("devices, pace", [(40, 0.2), (100, 0.5)])
+def test_soak_says_how_often_each_device_is_really_pinged(
+    monkeypatch, quiet_pc, tmp_path, capsys, devices, pace
+):
+    # 200 pings a second in all: 100 devices get one every 0.5 s, not every 0.2 s.
+    monkeypatch.setattr(icmp, "icmp_socket_available", lambda: True)
+    out = tmp_path / "soak.json"
+    hosts = [f"192.0.2.{i}" for i in range(1, 1 + devices)]
+    assert (
+        _main(monkeypatch, [*hosts, "--duration", "1", "-o", str(out)], _stream()) == 0
+    )
+    assert f"(every {pace}s" in capsys.readouterr().err
+    assert json.loads(out.read_text(encoding="utf-8"))["settings"]["interval"] == pace
+
+
+_SOAK_WITHOUT_A_NETWORK = """
+import sys, time
+import netdiag.measure as measure
+from netdiag import netinfo
+from netdiag.measure.icmp import PingStats
+from netdiag.netinfo.model import HostNetwork
+
+netinfo.snapshot = lambda max_age=5.0: HostNetwork()
+netinfo.link_stats = lambda: {}
+
+def stream(targets, on_sample, stop, interval, timeout, **kw):
+    while not stop.wait(0.01):
+        for t in targets:
+            on_sample(t, time.time(), 0.4, None)
+    time.sleep(float(sys.argv[1]))  # a ping still waiting for replies
+    return {t: PingStats(target=t) for t in targets}
+
+measure.ping_stream = stream
+from netdiag.cli import main
+main(["soak", "192.0.2.1", *sys.argv[2:]])
+"""
+
+
+def _start_soak(home, slow_stop, *args, **kw):
+    return subprocess.Popen(
+        [sys.executable, "-c", _SOAK_WITHOUT_A_NETWORK, str(slow_stop), *args],
+        env=dict(os.environ, NETDIAG_LANG="en", HOME=str(home), TERM="xterm"),
+        **kw,
+    )
+
+
 def test_a_second_ctrl_c_does_not_lose_the_report(tmp_path):
-    script = textwrap.dedent("""
-        import sys, time
-        import netdiag.measure as measure
-        from netdiag import netinfo
-        from netdiag.measure.icmp import PingStats
-        from netdiag.netinfo.model import HostNetwork
-
-        netinfo.snapshot = lambda max_age=5.0: HostNetwork()
-        netinfo.link_stats = lambda: {}
-
-        def stream(targets, on_sample, stop, interval, timeout, **kw):
-            while not stop.wait(0.01):
-                for t in targets:
-                    on_sample(t, time.time(), 0.4, None)
-            time.sleep(2)  # a slow stop, like a ping still waiting for replies
-            return {t: PingStats(target=t) for t in targets}
-
-        measure.ping_stream = stream
-        from netdiag.cli import main
-        main(["soak", "192.0.2.1", "--duration", "1h", "--timeout", "5", "--format", "json"])
-        """)
-    p = subprocess.Popen(
-        [sys.executable, "-c", script],
+    p = _start_soak(
+        tmp_path,
+        2,
+        *["--duration", "1h", "--timeout", "5", "--format", "json"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env=dict(os.environ, NETDIAG_LANG="en", HOME=str(tmp_path)),
     )
     assert "Measuring 1 device" in p.stderr.readline()
     time.sleep(2.5)
@@ -659,3 +685,67 @@ def test_a_second_ctrl_c_does_not_lose_the_report(tmp_path):
     assert "Stopping" in err
     obj = json.loads(out)
     assert obj["interrupted"] is True and obj["devices"][0]["sent"] > 0
+
+
+def test_a_soak_that_is_terminated_still_saves_its_report(tmp_path):
+    out = tmp_path / "night.html"
+    p = _start_soak(
+        tmp_path,
+        0.5,
+        *["--duration", "1h", "-o", str(out)],
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert "Measuring 1 device" in p.stderr.readline()
+    time.sleep(1)
+    p.send_signal(signal.SIGTERM)  # kill, or this PC shutting down
+    time.sleep(0.2)
+    p.send_signal(signal.SIGTERM)
+    _out, err = p.communicate(timeout=30)
+    assert p.returncode == 0, err
+    assert "</html>" in out.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("told", [True, False], ids=["hangup", "disowned"])
+def test_closing_the_terminal_does_not_lose_the_report(tmp_path, told):
+    terminal, side = os.openpty()
+    p = _start_soak(
+        tmp_path,
+        0,
+        *["--duration", "1h" if told else "3", "-o", "night.json"],
+        cwd=tmp_path,
+        stdin=side,
+        stdout=side,
+        stderr=side,
+        start_new_session=True,
+    )
+    os.close(side)
+    seen = b""
+    while b"Measuring 1 device" not in seen:
+        seen += os.read(terminal, 4096)
+    time.sleep(1)
+    os.close(terminal)  # from here on, writing to it fails
+    if told:
+        p.send_signal(signal.SIGHUP)
+    assert p.wait(timeout=30) == 0
+    assert [f.name for f in tmp_path.glob("night*")] == ["night.json"]
+    obj = json.loads((tmp_path / "night.json").read_text(encoding="utf-8"))
+    assert obj["interrupted"] is told and obj["devices"][0]["sent"] > 0
+
+
+def test_nohup_keeps_a_soak_going_after_the_terminal_closes(tmp_path):
+    p = _start_soak(
+        tmp_path,
+        0,
+        *["--duration", "3", "-o", "night.json"],
+        cwd=tmp_path,
+        stderr=subprocess.PIPE,
+        text=True,
+        preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN),
+    )
+    assert "Measuring 1 device" in p.stderr.readline()
+    p.send_signal(signal.SIGHUP)
+    _out, err = p.communicate(timeout=30)
+    assert p.returncode == 0, err
+    obj = json.loads((tmp_path / "night.json").read_text(encoding="utf-8"))
+    assert obj["interrupted"] is False

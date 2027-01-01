@@ -16,7 +16,7 @@ from netdiag import runner as runner_mod
 from netdiag.core import CheckResult, InputError, Probe, Status, register
 from netdiag.core.probe import _REGISTRY
 from netdiag.inventory import Device
-from netdiag.measure import PingStats
+from netdiag.measure import PingStats, icmp
 from netdiag.measure.tcp import PortCheck
 from netdiag.netinfo.model import (
     KIND_ETHERNET,
@@ -284,6 +284,24 @@ def test_an_unknown_check_name_is_refused_before_anything_is_measured(line):
             [Device(name="PLC", host="192.0.2.39")], include_host=True, only=["nope"]
         )
     assert line["pinged"] == []
+
+
+@pytest.mark.parametrize("devices, pings", [(1, 30), (40, 30), (100, 12)])
+def test_duration_holds_however_many_devices_share_the_ping_rate(
+    line, monkeypatch, run_cli, devices, pings
+):
+    # 200 pings a second in all: 100 devices get one every 0.5 s, not every 0.2 s.
+    monkeypatch.setattr(icmp, "icmp_socket_available", lambda: True)
+    asked = []
+
+    def ping_many(targets, on_outcome, count, **kw):
+        asked.append((len(targets), count))
+        return {t: _ping(t, count, count) for t in targets}
+
+    monkeypatch.setattr(runner_mod, "ping_many", ping_many)
+    hosts = [f"192.0.2.{i}" for i in range(101, 101 + devices)]
+    run_cli(["check", "--no-host", "--duration", "6", *hosts])
+    assert asked == [(devices, pings)]
 
 
 def test_ctrl_c_ends_a_check_and_its_pings(line, monkeypatch):
