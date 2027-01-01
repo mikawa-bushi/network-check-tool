@@ -94,8 +94,8 @@ def test_socket_ping_counts_an_answer_after_the_timeout_as_lost(
 
 
 def test_a_short_timeout_still_shows_two_devices_answering_for_one_ip(echo_after):
-    echo_after(0.0, 0.07)
-    st = icmpmod.ping(HOST, count=5, interval=0.15, timeout=0.03)
+    echo_after(0.0, 0.2)  # was a late reply, not a duplicate, after 0.1 s
+    st = icmpmod.ping(HOST, count=6, interval=0.1, timeout=0.03)
     assert st.duplicates >= 1
 
 
