@@ -235,3 +235,10 @@ def test_csv_output_is_safe_for_excel_and_round_trips():
     assert "'=HYPERLINK(1)" in text and "'-note" in text and "'@g" in text
     back = parse_csv_text(text)[0]
     assert (back.name, back.note, back.group) == ("=HYPERLINK(1)", "-note", "@g")
+
+
+def test_a_limit_that_is_not_a_number_is_refused(tmp_path):
+    path = tmp_path / "devices.csv"
+    path.write_text("name,host,rtt_warn_ms\nPLC,192.0.2.1,nan\n", "utf-8")
+    with pytest.raises(InventoryError, match="devices.csv.*not a number"):
+        load_devices(path)

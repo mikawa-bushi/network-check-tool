@@ -256,6 +256,16 @@ def test_json_output_names_the_scenario(tmp_path, capsys):
             "port out of range",
         ),
         ("noext", '{"checks": ["echo"]}', ".yaml, .yml, .json or .toml"),
+        (
+            "zero.json",
+            '{"checks": ["echo"], "config": {"interval": 0}}',
+            "interval must be a number of seconds above 0, not 0",
+        ),
+        (
+            "key.json",
+            '{"checks": ["echo", {"probe": "dns", "resolvr": "192.0.2.53"}]}',
+            "check #2 (dns): unknown key: resolvr",
+        ),
     ],
 )
 def test_bad_scenario_files_exit_4_naming_file_and_problem(
@@ -327,3 +337,20 @@ def test_japanese_message_for_a_bad_file(tmp_path, capsys):
     err = capsys.readouterr().err
     assert exc.value.code == 4
     assert "シナリオ" in err and "s.json" in err
+
+
+def test_a_check_from_a_plugin_keeps_its_own_settings(tmp_path, capsys):
+    class _Plugin(Probe):
+        name = title = "plc_clock"
+        layer = "L7"
+        depends_on = []
+
+        def check(self, ctx):
+            return CheckResult.ok("plc_clock", f"offset {ctx.get('max_offset')}")
+
+    _REGISTRY["plc_clock"] = _Plugin
+    checks = [{"probe": "plc_clock", "max_offset": "2s"}]
+    sc = _write(tmp_path, "s.json", json.dumps({"checks": checks}))
+    code, out, err = _run(capsys, sc)
+    assert code == 0, err
+    assert "offset 2s" in out
