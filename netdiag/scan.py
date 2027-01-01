@@ -238,12 +238,21 @@ def scan(
 ) -> ScanResult:
     """Sweep *nets*. ``max_hosts`` None means each range is already bounded
     (the default networks of :func:`default_networks`)."""
-    hosts = _hosts(nets)
-    if max_hosts is not None and len(hosts) > max_hosts:
+    # One range can hold billions of addresses, so it is refused without listing
+    # them. Ranges may overlap, so together they are counted from the list.
+    # The 2 are the network and the broadcast address, which are not scanned.
+    wanted = max((n.num_addresses for n in nets), default=0)
+    hosts: List[str] = []
+    if max_hosts is None or wanted <= max_hosts + 2:
+        hosts = _hosts(nets)
+        wanted = len(hosts)
+    if max_hosts is not None and wanted > max_hosts:
         raise ScanError(
             tr(
-                f"{len(hosts)} アドレスは上限 {max_hosts} を超えています（--max-hosts で変更）",
-                f"{len(hosts)} addresses exceed the limit of {max_hosts} (use --max-hosts)",
+                f"{wanted} アドレスは上限 {max_hosts} を超えています。"
+                "範囲を分けるか、--max-hosts で上限を変えてください",
+                f"{wanted} addresses exceed the limit of {max_hosts}; "
+                "split the range, or raise the limit with --max-hosts",
             )
         )
     hn = netinfo.snapshot()
