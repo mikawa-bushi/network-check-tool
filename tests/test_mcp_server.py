@@ -520,6 +520,17 @@ def test_the_folder_of_the_agent_cannot_replace_netdiag(agent, tmp_path):
     assert answer.is_error is False and "127.0.0.1" in answer.text
 
 
+def test_a_plugin_that_prints_does_not_disturb_the_messages(agent, tmp_path):
+    (tmp_path / "noisy.py").write_text("print('hello from a plugin', flush=True)")
+    info = tmp_path / "noisy-1.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: noisy\nVersion: 1\n")
+    (info / "entry_points.txt").write_text("[netdiag.probes]\nnoisy = noisy\n")
+    a = agent(env={**os.environ, "PYTHONPATH": str(tmp_path)})
+    assert a.request(1, "ping")["result"] == {}
+    assert a.end() == (0, "hello from a plugin\n")
+
+
 def test_calls_run_one_at_a_time_in_order(shared):
     began = time.monotonic()
     for id in ("first", "second", "third"):

@@ -25,6 +25,8 @@ All notable changes to the `netdiag` package are documented in this file.
 
 ### Fixed
 
+- What a plugin prints while it is loaded goes to stderr. It went in front of the
+  report, and made `--format json` unreadable for a program.
 - `scan` refuses a range above `--max-hosts` at once. It listed every address
   first, so `0.0.0.0/0` used up the memory of the PC.
 - A device list above 10 MB is refused. A file without an end, such as
