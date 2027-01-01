@@ -44,7 +44,8 @@ class Agent:
         self.garbage = []
         self.hang_up = False  # close stdout at the next message
         self._news = threading.Condition()
-        threading.Thread(target=self._listen, daemon=True).start()
+        self._listener = threading.Thread(target=self._listen, daemon=True)
+        self._listener.start()
 
     def _listen(self):
         for line in self.process.stdout or ():
@@ -106,6 +107,11 @@ class Agent:
             self.wait(lambda m: m.get("method") == "notifications/progress")
         return _pid_of(device)
 
+    def hear_out(self):
+        """Wait until everything the ended server wrote has been read."""
+        self._listener.join(PATIENCE)
+        assert not self._listener.is_alive()
+
     def end(self):
         """Close stdin and wait. Returns the exit code and stderr."""
         self.process.stdin.close()
@@ -159,6 +165,7 @@ def agent():
     for a in agents:
         a.process.kill()
         a.process.wait()
+        a.hear_out()
         assert a.garbage == [], "stdout is for messages only"
 
 
@@ -689,11 +696,16 @@ def test_a_client_that_stops_reading_does_not_keep_the_server(agent):
     a = agent()
     a.request("serving", "ping")
     with a._news:  # the listener stops at its next message
-        for id in range(40):
+        for id in range(100, 140):
             a.send("tools/list", id=id)
         select.select([a.process.stdout], [], [], PATIENCE)
         a.process.stdin.close()
         assert a.process.wait(PATIENCE) == 0
+    a.hear_out()
+    # The pipe was full in the middle of a message. Nothing follows that one.
+    (cut_off,) = a.garbage
+    assert cut_off.startswith(b'{"jsonrpc"') and not cut_off.endswith(b"\n")
+    a.garbage.clear()
 
 
 def test_a_client_that_reads_slowly_loses_nothing(agent):
