@@ -112,7 +112,8 @@ class Probe:
         its failure under them. The default is every declared dependency. A
         probe whose targets change per run narrows it: an IP address needs no
         DNS, and a URL on another host does not need this run's TCP target.
-        It reads only ``ctx.config`` and the network snapshot, and never raises.
+        It reads only ``ctx.config``, the network snapshot and the results of its
+        declared dependencies, and never raises.
         """
         return list(self.depends_on)
 

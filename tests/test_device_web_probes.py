@@ -123,6 +123,31 @@ def test_a_refused_connection_is_not_explained_as_a_reachable_server():
     assert "reaches the server" not in diag.primary.summary
 
 
+@pytest.mark.parametrize("jobs", [1, 4])
+@pytest.mark.parametrize("host", ["127.0.0.1", "nope.invalid"])
+def test_a_server_that_cannot_be_reached_does_not_blame_the_certificate(host, jobs):
+    config = {"http_url": f"https://{host}:{_closed_port()}/"}
+    diag = Engine(config=config).run(only=["http", "tls"], jobs=jobs)
+    res = diag.results_by_name()
+    assert res["tls"].code == "tls.not_evaluated"
+    (cause,) = diag.hypotheses
+    assert cause.cause == "http" and cause.confidence == "high"
+    advice = " ".join([cause.summary, *cause.runbook])
+    assert "ertificate" not in advice and "ttfb" not in advice
+    assert host in advice
+
+
+def test_the_certificate_of_another_server_is_still_checked():
+    config = {
+        "http_url": f"https://127.0.0.1:{_closed_port()}/",
+        "tls_target": f"https://127.0.0.1:{_closed_port()}/",
+    }
+    diag, res = _run(["http", "tls"], **config)
+    assert res["tls"].code == "tls.connect_failed"
+    assert "TLS handshake" not in res["tls"].summary
+    assert "ertificate" not in " ".join(diag.hypotheses[1].runbook)
+
+
 def test_http_gives_up_on_a_server_that_answers_a_byte_at_a_time():
     with _server() as port:
         began = time.monotonic()
@@ -281,3 +306,19 @@ def test_a_certificate_outside_its_dates_says_which_and_when(
     if name == "expired":
         assert "days ago" in res["tls"].summary
         assert res["tls"].metrics["days_to_expiry"] < -365
+
+
+def test_a_bad_certificate_is_one_cause(certs):
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(certs / "ca.crt", certs / "ca.key")  # signed by itself
+    with _server(server) as port:
+        url = f"https://127.0.0.1:{port}/"
+        diag, res = _run(["http", "tls"], http_url=url)
+        alone, _res = _run(["http"], http_url=url)
+    assert res["http"].code == "http.tls_failed"
+    assert res["tls"].code == "tls.verify_failed"
+    (cause,) = diag.hypotheses
+    assert cause.cause == "tls" and cause.consequences == ["http"]
+    (cause,) = alone.hypotheses
+    assert cause.code == "http.tls_failed" and "TLS" in cause.summary
+    assert "ttfb" not in " ".join(cause.runbook)

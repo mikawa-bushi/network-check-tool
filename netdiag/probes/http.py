@@ -115,13 +115,20 @@ def _timed_get(url: str, timeout: float = 5.0) -> Dict:
     phases["connect_ms"] = round((time.perf_counter() - t0) * 1000, 1)
 
     # TLS
-    try:
-        if scheme == "https":
-            t0 = time.perf_counter()
+    if scheme == "https":
+        t0 = time.perf_counter()
+        try:
             ctx_ssl = ssl.create_default_context()
             sock = ctx_ssl.wrap_socket(sock, server_hostname=host)
-            phases["tls_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+        except (OSError, UnicodeError) as e:
+            sock.close()
+            info["error"] = f"TLS failed: {e}"
+            info["stage"] = "tls"
+            info["phases"] = phases
+            return info
+        phases["tls_ms"] = round((time.perf_counter() - t0) * 1000, 1)
 
+    try:
         # Request + first byte
         t0 = time.perf_counter()
         conn = http.client.HTTPConnection(host, port, timeout=timeout)
@@ -142,7 +149,7 @@ def _timed_get(url: str, timeout: float = 5.0) -> Dict:
         info["location"] = resp.getheader("Location")
         resp.read(1)
         conn.close()
-    except (ssl.SSLError, OSError, http.client.HTTPException, UnicodeError) as e:
+    except (OSError, http.client.HTTPException, UnicodeError) as e:
         info["error"] = f"http error: {e}"
         info["stage"] = "http"
     info["phases"] = phases
@@ -164,29 +171,41 @@ def _get_following_redirects(url: str, timeout: float) -> Tuple[Dict, List[str]]
     return info, chain
 
 
-def _same_endpoint(url: str, pairs: List[Tuple[str, int]], default_port: int) -> bool:
-    parsed = urlparse(url if "://" in url else "http://" + url)
-    port = parsed.port or default_port
-    return any(h == parsed.hostname and p == port for h, p in pairs)
+Endpoint = Tuple[str, int]
 
 
 def endpoint_dependencies(
-    probe: Probe, ctx: Context, url: Optional[str], default_port: int
+    probe: Probe, ctx: Context, endpoint: Optional[Endpoint]
 ) -> List[str]:
     """Drop ``dns`` for an IP address and ``tcp`` unless it tests this endpoint."""
     deps = list(probe.depends_on)
-    if not url:
+    if endpoint is None:
         return deps
-    host = urlparse(url if "://" in url else "http://" + url).hostname or ""
-    if _literal_family(host):
+    if _literal_family(endpoint[0]):
         deps = [d for d in deps if d != "dns"]
     try:
         pairs = parse_tcp_targets(ctx.get("tcp_targets") or [])
     except InputError:
         pairs = []
-    if not _same_endpoint(url, pairs, default_port):
+    if endpoint not in pairs:
         deps = [d for d in deps if d != "tcp"]
     return deps
+
+
+def tls_endpoint(ctx: Context) -> Optional[Endpoint]:
+    """The host and port whose certificate the ``tls`` check reads: those of
+    ``tls_target``, else of an ``https://`` ``http_url``.
+
+    A plain ``http://`` URL has no TLS to check.
+    """
+    target = str(ctx.get("tls_target") or "")
+    if not target:
+        url = str(ctx.get("http_url") or "")
+        target = url if url.lower().startswith("https://") else ""
+    if not target or urlparse(target).scheme.lower() == "http":
+        return None
+    parsed = urlparse(target if "://" in target else "https://" + target)
+    return parsed.hostname or target, parsed.port or 443
 
 
 @register
@@ -225,9 +244,12 @@ class HttpProbe(Probe):
     ]
 
     def path_dependencies(self, ctx: Context) -> List[str]:
-        url = ctx.get("http_url")
-        default_port = 443 if str(url or "").startswith("https://") else 80
-        return endpoint_dependencies(self, ctx, url, default_port)
+        url = str(ctx.get("http_url") or "")
+        if not url:
+            return endpoint_dependencies(self, ctx, None)
+        parsed = urlparse(url if "://" in url else "http://" + url)
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        return endpoint_dependencies(self, ctx, (parsed.hostname or "", port))
 
     def advice(self, result, results=None):
         means, steps = super().advice(result, results)
@@ -243,7 +265,48 @@ class HttpProbe(Probe):
                 "The server does not accept the TCP connection (down, or blocked "
                 "on the way).",
             )
-        return means, steps
+        elif code == "http.tls_failed":
+            means = tr(
+                "サーバーには接続できましたが、TLSの接続を確立できません（証明書、またはTLSの設定）。",
+                "The server accepts the connection, but TLS cannot be set up "
+                "(its certificate or its TLS settings).",
+            )
+        else:
+            return means, steps
+        return means, self._steps(code, result.detail)
+
+    @staticmethod
+    def _steps(code: str, detail: Dict) -> List[str]:
+        host, port = detail["host"], detail["port"]
+        if code == "http.dns_failed":
+            return [
+                tr(
+                    f"サーバー名 {host} のつづりを確認する",
+                    f"Check the spelling of the server name {host}.",
+                ),
+                tr(
+                    f"このPCのDNSサーバーに問い合わせる: nslookup {host}",
+                    f"Ask the DNS server of this PC: nslookup {host}",
+                ),
+            ]
+        if code == "http.connect_failed":
+            return [
+                tr(
+                    f"サーバー {host} でサービスが動いているか、ポート番号 {port} が正しいか確認する",
+                    f"Check that the service runs on {host} and that {port} is its "
+                    "port number.",
+                ),
+                tr(
+                    f"途中のファイアウォールが遮断していないか確認する: nc -vz {host} {port}",
+                    f"Check for a firewall on the way: nc -vz {host} {port}",
+                ),
+            ]
+        return [
+            tr(
+                f"証明書を確認する: openssl s_client -connect {host}:{port}",
+                f"Look at the certificate: openssl s_client -connect {host}:{port}",
+            ),
+        ]
 
     def check(self, ctx: Context) -> CheckResult:
         url = ctx.get("http_url")
@@ -264,15 +327,18 @@ class HttpProbe(Probe):
         shown = " → ".join(chain)
 
         if "error" in info:
-            code = {"dns": "http.dns_failed", "connect": "http.connect_failed"}.get(
-                info.get("stage", ""), "http.failed"
-            )
+            stage = info["stage"]
+            code = "http.failed" if stage == "http" else f"http.{stage}_failed"
+            depends_on = self.path_dependencies(ctx)
+            if stage == "tls" and (info["host"], info["port"]) == tls_endpoint(ctx):
+                depends_on.append("tls")  # which says what is wrong with it
             return CheckResult.fail(
                 self.name,
                 f"{shown}: {info['error']}",
                 metrics=metrics,
                 detail=info,
                 code=code,
+                depends_on=depends_on,
             )
         code = info.get("status_code", 0)
         phase_str = " ".join(
