@@ -4,6 +4,21 @@ All notable changes to the `netdiag` package are documented in this file.
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-02
+
+An AI agent can use netdiag through `netdiag mcp`. The rest are fixes for
+verdicts that named a wrong cause or hid a test that did not run.
+
+### Upgrading from 0.7.1
+
+- In scripts that run `check` with `--no-host`, `--only` or `--skip`: an option
+  that would measure nothing now ends with exit 4. Remove the option the message
+  names. It had no effect before.
+- With a `--timeout` below 50 ms, or with IPv6 or the OS `ping`, more answers can
+  count as lost than before. Give a longer `--timeout` if the report says that
+  answers came too late.
+- In scripts that match result codes: see `check --http-url` under Fixed.
+
 ### Added
 
 - `netdiag mcp` lets an AI agent use netdiag. It is an MCP server on stdin and

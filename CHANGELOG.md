@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-02
+
+netdiag's own changes are in `netdiag/CHANGELOG.md`. This file covers
+packaging, CI and releases, and nothing changed there.
+
 ## [0.7.1] - 2027-01-01
 
 netdiag's own changes are in `netdiag/CHANGELOG.md`. This file covers
