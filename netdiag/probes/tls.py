@@ -11,11 +11,10 @@ import socket
 import ssl
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple
-from urllib.parse import urlparse
 
 from ..core import CheckResult, Context, Probe, register
 from ..i18n import Text, tr
-from .http import endpoint_dependencies
+from .http import endpoint_dependencies, tls_endpoint
 
 # OpenSSL verify codes for a certificate outside its validity window.
 _NOT_YET_VALID = 9
@@ -75,26 +74,12 @@ def _unverified_cert(host: str, port: int, timeout: float) -> Optional[bytes]:
         return None
 
 
-def tls_endpoint(ctx: Context) -> Optional[str]:
-    """What to check: ``tls_target``, else an ``https://`` ``http_url``.
-
-    A plain ``http://`` URL has no TLS to check.
-    """
-    target = ctx.get("tls_target")
-    if not target:
-        url = str(ctx.get("http_url") or "")
-        target = url if url.lower().startswith("https://") else None
-    if target and urlparse(target).scheme.lower() == "http":
-        return None
-    return target
-
-
 @register
 class TlsProbe(Probe):
     name = "tls"
     title = Text("TLS証明書", "TLS certificate")
     layer = "L7"
-    depends_on = ["tcp"]
+    depends_on = ["tcp", "http"]
     what = Text(
         "相手の証明書を取得し、有効期間とホスト名を確認します。",
         "Fetches the peer certificate and checks validity window and hostname.",
@@ -124,28 +109,61 @@ class TlsProbe(Probe):
     ]
 
     def path_dependencies(self, ctx: Context) -> List[str]:
-        target = tls_endpoint(ctx)
-        url = target if target and "://" in target else f"https://{target}"
-        return endpoint_dependencies(self, ctx, url if target else None, 443)
+        endpoint = tls_endpoint(ctx)
+        deps = endpoint_dependencies(self, ctx, endpoint)
+        # Only a server that http could not even connect to has no certificate
+        # to read. After any other failure, this check says more than http does.
+        http = ctx.results.get("http")
+        unreachable = (
+            http is not None
+            and http.code in ("http.dns_failed", "http.connect_failed")
+            and (http.detail["host"], http.detail["port"]) == endpoint
+        )
+        return [d for d in deps if d != "http" or unreachable]
+
+    def advice(self, result, results=None):
+        if result is None or result.code != "tls.connect_failed":
+            return super().advice(result, results)
+        host, port = result.detail["host"], result.detail["port"]
+        means = tr(
+            "サーバーに接続できないため、証明書を読めません。",
+            "The server cannot be reached, so its certificate cannot be read.",
+        )
+        return means, [
+            tr(
+                f"サーバーが動いているか、途中で遮断されていないか確認する: nc -vz {host} {port}",
+                f"Check that the server runs and is not blocked on the way: "
+                f"nc -vz {host} {port}",
+            )
+        ]
 
     def check(self, ctx: Context) -> CheckResult:
-        target = tls_endpoint(ctx)
-        if not target:
+        endpoint = tls_endpoint(ctx)
+        if not endpoint:
             return CheckResult.skip(
                 self.name,
                 tr("TLSの確認対象（https）がありません", "no https target to check"),
                 code="tls.none",
             )
-        parsed = urlparse(target if "://" in target else "https://" + target)
-        host = parsed.hostname or target
-        port = parsed.port or 443
+        host, port = endpoint
         timeout = float(ctx.get("tls_timeout", 5.0))
 
         ssl_ctx = ssl.create_default_context()
         try:
-            with socket.create_connection((host, port), timeout=timeout) as sock:
-                with ssl_ctx.wrap_socket(sock, server_hostname=host) as ssock:
-                    cert = ssock.getpeercert()
+            sock = socket.create_connection((host, port), timeout=timeout)
+        except (OSError, UnicodeError) as e:
+            return CheckResult.fail(
+                self.name,
+                tr(
+                    f"{host}:{port} に接続できません: {e}",
+                    f"cannot connect to {host}:{port}: {e}",
+                ),
+                detail={"host": host, "port": port, "error": str(e)},
+                code="tls.connect_failed",
+            )
+        try:
+            with sock, ssl_ctx.wrap_socket(sock, server_hostname=host) as ssock:
+                cert = ssock.getpeercert()
         except ssl.SSLCertVerificationError as e:
             if e.verify_code in (_NOT_YET_VALID, _EXPIRED):
                 return self._outside_validity(host, port, timeout, e)

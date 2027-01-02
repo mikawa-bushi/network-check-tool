@@ -25,6 +25,13 @@ All notable changes to the `netdiag` package are documented in this file.
 
 ### Fixed
 
+- `check --http-url` names one cause for one fault. For an `https://` server that
+  was down or whose name did not resolve, it also blamed the certificate. For a bad
+  certificate, it also sent you to the server's logs. The next steps now fit what
+  failed. In scripts that match result codes: a server that cannot be reached is
+  `tls.not_evaluated`, or `tls.connect_failed` if only `tls` runs, instead of
+  `tls.handshake_failed`. A TLS fault in the `http` check is `http.tls_failed`
+  instead of `http.failed`.
 - What a plugin prints while it is loaded goes to stderr. It went in front of the
   report, and made `--format json` unreadable for a program.
 - `scan` refuses a range above `--max-hosts` at once. It listed every address
